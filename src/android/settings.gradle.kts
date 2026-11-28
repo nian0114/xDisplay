@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "xDisplay-android"
-include(":protocol", ":app")
+include(":protocol", ":client", ":app")

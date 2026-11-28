@@ -43,8 +43,8 @@ enum class ChannelKind {
     @SerialName("ble") BLE,
 }
 
-internal fun ByteArray.b64(): String = Base64.getEncoder().encodeToString(this)
-internal fun String.fromB64(): ByteArray? = runCatching { Base64.getDecoder().decode(this) }.getOrNull()
+fun ByteArray.b64(): String = Base64.getEncoder().encodeToString(this)
+fun String.fromB64(): ByteArray? = runCatching { Base64.getDecoder().decode(this) }.getOrNull()
 
 /** URL 安全的 Base64（无填充），用于二维码。 */
 fun ByteArray.b64url(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(this)
