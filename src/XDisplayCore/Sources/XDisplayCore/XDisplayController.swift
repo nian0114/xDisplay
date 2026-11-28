@@ -1,0 +1,571 @@
+import Foundation
+import Observation
+
+public struct SceneRun: Equatable, Sendable {
+    public var id: String
+    /// 当前执行到的动作下标；等于动作总数表示全部完成。
+    public var index: Int
+}
+
+/// 菜单栏图标 / 状态标签对应的总体状态。
+public enum MenuBarState: Equatable, Sendable {
+    case systemLocked, appLocked, awakeAndOff, signalOff, awake, normal
+
+    public var title: String {
+        switch self {
+        case .systemLocked: return "系统锁屏中"
+        case .appLocked: return "应用锁保护中"
+        case .awakeAndOff: return "防休眠 + 断屏挂机中"
+        case .signalOff: return "物理屏已断开"
+        case .awake: return "防休眠保持中"
+        case .normal: return "正常输出"
+        }
+    }
+}
+
+/// xDisplay 的核心状态机与业务规则。UI 只读取其状态并调用其方法。
+@MainActor
+@Observable
+public final class XDisplayController {
+    // MARK: 可观察状态
+    public private(set) var displays: [PhysicalDisplay] = []
+    public private(set) var virtuals: [VirtualDisplayConfig] = []
+    public private(set) var awake = AwakeState()
+    public private(set) var lockState: LockState = .none
+    /// 应用锁升级系统锁的倒计时（秒）。
+    public private(set) var appLockRemain: Int?
+    public private(set) var settings = AppSettings()
+    public private(set) var scenes: [SceneDefinition] = SceneDefinition.builtins
+    public private(set) var sceneRun: SceneRun?
+    public private(set) var logs: [LogEntry] = []
+    public private(set) var toasts: [Toast] = []
+
+    // MARK: 配置
+    /// 场景相邻动作之间的间隔，用于界面展示执行进度；测试中设为 0。
+    @ObservationIgnored public var sceneStepDelay: Duration = .milliseconds(550)
+    @ObservationIgnored public var onScenesChanged: (() -> Void)?
+    @ObservationIgnored public var onSettingsChanged: ((AppSettings) -> Void)?
+
+    // MARK: 依赖
+    @ObservationIgnored private let displayBackend: DisplayBackend
+    @ObservationIgnored private let virtualBackend: VirtualDisplayBackend
+    @ObservationIgnored private let power: PowerBackend
+    @ObservationIgnored private let systemLock: SystemLockBackend
+    @ObservationIgnored private let appLockPresenter: AppLockPresenter
+    @ObservationIgnored private let store: StateStore?
+    @ObservationIgnored private let scheduler: Scheduler
+
+    @ObservationIgnored private var intentionallyOff: Set<String> = []
+    @ObservationIgnored private var awakeTick: Cancellable?
+    @ObservationIgnored private var releaseTimer: Cancellable?
+    @ObservationIgnored private var appLockTick: Cancellable?
+    @ObservationIgnored private let maxLogs = 500
+
+    public init(displayBackend: DisplayBackend,
+                virtualBackend: VirtualDisplayBackend,
+                power: PowerBackend,
+                systemLock: SystemLockBackend,
+                appLockPresenter: AppLockPresenter,
+                store: StateStore? = nil,
+                scheduler: Scheduler = TimerScheduler()) {
+        self.displayBackend = displayBackend
+        self.virtualBackend = virtualBackend
+        self.power = power
+        self.systemLock = systemLock
+        self.appLockPresenter = appLockPresenter
+        self.store = store
+        self.scheduler = scheduler
+    }
+
+    // MARK: - 派生状态
+
+    public var externals: [PhysicalDisplay] { displays.filter { !$0.isBuiltin } }
+    public var externalOnlineCount: Int { externals.filter(\.online).count }
+    public var enabledVirtualCount: Int { virtuals.filter(\.enabled).count }
+
+    public var menuBarState: MenuBarState {
+        if lockState == .system { return .systemLocked }
+        if lockState == .app { return .appLocked }
+        if externalOnlineCount == 0 && !externals.isEmpty { return awake.on ? .awakeAndOff : .signalOff }
+        if awake.on { return .awake }
+        return .normal
+    }
+
+    // MARK: - 生命周期
+
+    /// 启动：读取持久化状态、枚举显示器、恢复已启用的虚拟屏。
+    public func start() {
+        if let saved = store?.load() {
+            settings = saved.settings
+            awake.mode = saved.awakeMode
+            // 内置场景以代码为准，仅合并用户可改的快捷键与锁屏方式；自定义场景原样恢复。
+            var restored = SceneDefinition.builtins
+            for i in restored.indices {
+                if let s = saved.scenes.first(where: { $0.id == restored[i].id }) {
+                    restored[i].shortcut = s.shortcut
+                    restored[i].lockOverride = s.lockOverride
+                }
+            }
+            scenes = restored + saved.scenes.filter(\.custom)
+            virtuals = saved.virtuals
+            for i in virtuals.indices where virtuals[i].enabled {
+                do { try virtualBackend.mount(virtuals[i]) } catch {
+                    virtuals[i].enabled = false
+                    log(.sys, "恢复虚拟屏「\(virtuals[i].name)」失败：\(error.localizedDescription)")
+                }
+            }
+        }
+        refreshDisplays()
+        log(.sys, "xDisplay 已启动 · 检测到 \(displays.count) 台物理显示器")
+    }
+
+    /// 应用退出前调用：释放电源断言与虚拟屏。
+    public func shutdown() {
+        awakeTick?.cancel()
+        releaseTimer?.cancel()
+        appLockTick?.cancel()
+        power.release()
+        for v in virtuals where v.enabled { virtualBackend.unmount(id: v.id) }
+        appLockPresenter.hide()
+    }
+
+    // MARK: - 日志 / 提示
+
+    public func log(_ source: EventSource, _ text: String) {
+        logs.append(LogEntry(date: Date(), source: source, text: text))
+        if logs.count > maxLogs { logs.removeFirst(logs.count - maxLogs) }
+    }
+
+    public func clearLogs() { logs.removeAll() }
+
+    public func toast(_ text: String, _ kind: Toast.Kind = .info) {
+        let t = Toast(text: text, kind: kind)
+        toasts.append(t)
+        scheduler.after(3) { [weak self] in
+            self?.toasts.removeAll { $0.id == t.id }
+        }
+    }
+
+    // MARK: - 物理显示器
+
+    /// 与系统同步显示器列表。被我们主动断开的显示器保留在列表中（标记为已断开），被物理拔掉的则移除。
+    public func refreshDisplays() {
+        let active = displayBackend.enumerate()
+        var result: [PhysicalDisplay] = []
+        for var d in active {
+            d.online = true
+            intentionallyOff.remove(d.id)
+            result.append(d)
+        }
+        for old in displays where !active.contains(where: { $0.id == old.id }) {
+            if intentionallyOff.contains(old.id) {
+                var d = old
+                d.online = false
+                result.append(d)
+            }
+        }
+        // 内置屏排最前，其余保持稳定顺序（先按旧列表顺序，再按新增顺序）。
+        let order = displays.map(\.id)
+        result.sort { a, b in
+            if a.isBuiltin != b.isBuiltin { return a.isBuiltin }
+            let ia = order.firstIndex(of: a.id) ?? Int.max
+            let ib = order.firstIndex(of: b.id) ?? Int.max
+            return ia < ib
+        }
+        if result != displays { displays = result }
+    }
+
+    /// 断开某显示器后是否仍有可用的画面输出（内置屏在线或有已挂载虚拟屏）。
+    private func hasOutput(afterDisabling ids: Set<String>) -> Bool {
+        let physical = displays.contains { $0.online && !ids.contains($0.id) }
+        return physical || enabledVirtualCount > 0
+    }
+
+    public func setDisplay(id: String, on: Bool, source: EventSource = .mac) {
+        guard let idx = displays.firstIndex(where: { $0.id == id }) else { return }
+        let d = displays[idx]
+        guard d.online != on else { return }
+        if d.isBuiltin {
+            toast("内置显示器受合盖保护策略管理，无法手动断开", .warn)
+            return
+        }
+        let wasAllOff = externalOnlineCount == 0
+        if !on && !hasOutput(afterDisabling: [id]) {
+            reject(.wouldLeaveNoDisplay)
+            return
+        }
+        do {
+            try displayBackend.setEnabled(d, on)
+        } catch {
+            toast("\(on ? "恢复" : "断开")失败：\(error.localizedDescription)", .error)
+            log(.sys, "\(on ? "恢复" : "断开")物理屏失败：\(d.name) — \(error.localizedDescription)")
+            return
+        }
+        displays[idx].online = on
+        if on { intentionallyOff.remove(id) } else { intentionallyOff.insert(id) }
+        log(source, "\(on ? "恢复" : "断开")物理屏信号：\(d.name)（\(d.connection)）")
+        afterDisplayChange(source: source, wasAllOff: wasAllOff)
+    }
+
+    public func setAllExternal(_ on: Bool, source: EventSource = .mac) {
+        let targets = externals.filter { $0.online != on }
+        guard !targets.isEmpty else { return }
+        let wasAllOff = externalOnlineCount == 0
+        if !on && !hasOutput(afterDisabling: Set(targets.map(\.id))) {
+            reject(.wouldLeaveNoDisplay)
+            return
+        }
+        var failed = 0
+        for d in targets {
+            do {
+                try displayBackend.setEnabled(d, on)
+                if let i = displays.firstIndex(where: { $0.id == d.id }) { displays[i].online = on }
+                if on { intentionallyOff.remove(d.id) } else { intentionallyOff.insert(d.id) }
+            } catch {
+                failed += 1
+                log(.sys, "\(on ? "恢复" : "断开")物理屏失败：\(d.name) — \(error.localizedDescription)")
+            }
+        }
+        if failed > 0 { toast("\(failed) 台显示器操作失败，详见日志", .error) }
+        log(source, on ? "批量恢复全部外接物理屏信号" : "批量断开全部外接物理屏信号")
+        afterDisplayChange(source: source, wasAllOff: wasAllOff)
+    }
+
+    private func reject(_ error: DisplayError) {
+        toast(error.localizedDescription, .warn)
+        log(.sys, "已阻止：\(error.localizedDescription)")
+    }
+
+    private func afterDisplayChange(source: EventSource, wasAllOff: Bool) {
+        let allOff = externalOnlineCount == 0 && !externals.isEmpty
+        if allOff {
+            releaseTimer?.cancel()
+            if !awake.on {
+                if settings.autoAwake {
+                    setAwake(true, mode: .forever, source: .sys)
+                    log(.sys, "联动策略：全部物理屏已断开 → 自动激活防休眠")
+                } else {
+                    toast("全部外接屏已断开且防休眠未激活，合盖可能导致系统睡眠", .warn)
+                    log(.sys, "合盖保护校验：防休眠未激活（自动联动已关闭），仅提示")
+                }
+            }
+            if !wasAllOff, settings.autoLock, [.mac, .watch, .phone].contains(source) {
+                lock(source: source)
+            }
+        } else if awake.on && awake.auto && settings.releaseDelay > 0 {
+            let delay = settings.releaseDelay
+            log(.sys, "物理屏已恢复 → 防休眠将在 \(delay)s 后按策略释放")
+            releaseTimer?.cancel()
+            releaseTimer = scheduler.after(TimeInterval(delay)) { [weak self] in
+                guard let self, self.externalOnlineCount > 0, self.awake.on else { return }
+                self.setAwake(false, mode: nil, source: .sys)
+                self.log(.sys, "延迟释放防休眠完成")
+            }
+        }
+    }
+
+    // MARK: - 防休眠
+
+    public func setAwakeMode(_ mode: AwakeMode) {
+        awake.mode = mode
+        if awake.on { setAwake(true, mode: mode, source: .mac) }
+        persist()
+    }
+
+    public func setAwake(_ on: Bool, mode: AwakeMode?, source: EventSource = .mac) {
+        if on {
+            do { try power.acquire(reason: "xDisplay 防休眠") } catch {
+                toast("激活防休眠失败：\(error.localizedDescription)", .error)
+                log(.sys, "激活防休眠失败：\(error.localizedDescription)")
+                return
+            }
+        } else {
+            power.release()
+        }
+        awake.on = on
+        awake.auto = source == .sys
+        if let mode { awake.mode = mode }
+        awake.remain = on ? awake.mode.duration : nil
+        awakeTick?.cancel()
+        awakeTick = nil
+        if on, awake.remain != nil {
+            awakeTick = scheduler.every(1) { [weak self] in
+                guard let self, var r = self.awake.remain else { return }
+                r -= 1
+                if r <= 0 {
+                    self.setAwake(false, mode: nil, source: .sys)
+                    self.log(.sys, "防休眠定时到期，自动释放")
+                } else {
+                    self.awake.remain = r
+                }
+            }
+        }
+        let suffix = awake.mode == .forever ? "" : " · 定时 \(awake.mode.title)"
+        log(source, on ? "激活防休眠断言（PreventUserIdleSystemSleep\(suffix)）" : "释放防休眠断言")
+        if !on { releaseTimer?.cancel() }
+        persist()
+    }
+
+    // MARK: - 锁屏
+
+    /// `override` 为 nil 时使用系统偏好。
+    public func lock(source: EventSource = .mac, override: LockMode? = nil) {
+        let mode = override ?? settings.lockMode
+        if mode == .system {
+            guard lockState != .system else { return }
+            do { try systemLock.lockSession() } catch {
+                toast("系统锁屏失败：\(error.localizedDescription)", .error)
+                log(.sys, "系统锁屏失败：\(error.localizedDescription)")
+                return
+            }
+            stopAppLockTimer()
+            appLockPresenter.hide()
+            lockState = .system
+            log(source, "调用 macOS 系统锁屏锁定会话（需 Touch ID / Apple Watch / 密码解锁）")
+            return
+        }
+        guard lockState != .app else { return }
+        if lockState == .system {
+            toast("当前处于 macOS 系统锁屏状态，无法降级为应用锁", .warn)
+            return
+        }
+        lockState = .app
+        appLockPresenter.show()
+        stopAppLockTimer()
+        if settings.appLockEscalate > 0 {
+            appLockRemain = settings.appLockEscalate
+            appLockTick = scheduler.every(1) { [weak self] in
+                guard let self, var r = self.appLockRemain else { return }
+                r -= 1
+                if r <= 0 {
+                    self.log(.sys, "应用锁超时未回座 → 自动升级为 macOS 系统锁（双保险生效）")
+                    self.toast("应用锁超时，已自动升级为 macOS 系统锁", .warn)
+                    self.escalateToSystemLock(source: .sys)
+                } else {
+                    self.appLockRemain = r
+                }
+            }
+        }
+        log(source, "激活 xDisplay 应用锁（全屏防窥遮罩 · 应急解除键 \(settings.appUnlockKey.display)）")
+    }
+
+    /// 应用锁立即升级为系统锁。系统锁失败时保持应用锁不变。
+    public func escalateToSystemLock(source: EventSource = .mac) {
+        guard lockState == .app else { return }
+        lock(source: source, override: .system)
+        // lock(.system) 在 lockState == .app 时会执行真实锁屏并把状态切到 .system
+    }
+
+    public func unlockAppLock(source: EventSource = .mac) {
+        guard lockState == .app else { return }
+        stopAppLockTimer()
+        appLockPresenter.hide()
+        lockState = .none
+        switch source {
+        case .ble: log(.ble, "蓝牙靠近验证通过，自动免密撤除应用锁")
+        case .watch: log(.watch, "Apple Watch 腕上指令（BLE GATT）解除应用锁")
+        case .phone: log(.phone, "iPhone 远程指令解除应用锁")
+        default: log(source, "按下应急解除键（\(settings.appUnlockKey.display)）解除应用锁")
+        }
+        toast(source == .ble ? "蓝牙靠近：已免密解除应用锁，恢复桌面" : "已解除 xDisplay 应用锁")
+    }
+
+    /// 系统锁屏状态变化（来自 com.apple.screenIsLocked / screenIsUnlocked 通知）。
+    public func systemLockChanged(locked: Bool) {
+        if locked {
+            guard lockState != .system else { return }
+            stopAppLockTimer()
+            appLockPresenter.hide()
+            lockState = .system
+            log(.mac, "检测到 macOS 系统锁屏")
+        } else if lockState == .system {
+            lockState = .none
+            log(.mac, "系统原生解锁完成（Touch ID / Apple Watch / 密码）")
+            toast("已通过系统原生方式解锁")
+        }
+    }
+
+    private func stopAppLockTimer() {
+        appLockTick?.cancel()
+        appLockTick = nil
+        appLockRemain = nil
+    }
+
+    // MARK: - 虚拟显示器
+
+    @discardableResult
+    public func addVirtual(_ config: VirtualDisplayConfig, source: EventSource = .mac) -> Bool {
+        var cfg = config
+        cfg.enabled = true
+        do { try virtualBackend.mount(cfg) } catch {
+            toast("创建虚拟屏失败：\(error.localizedDescription)", .error)
+            log(.sys, "创建虚拟屏「\(cfg.name)」失败：\(error.localizedDescription)")
+            return false
+        }
+        virtuals.append(cfg)
+        log(source, "新建虚拟屏：\(cfg.name)（\(cfg.resolutionText)\(cfg.hidpi ? " · HiDPI" : "") · \(cfg.hz)Hz）")
+        persist()
+        return true
+    }
+
+    public func removeVirtual(id: String, source: EventSource = .mac) {
+        guard let v = virtuals.first(where: { $0.id == id }) else { return }
+        if v.enabled { virtualBackend.unmount(id: id) }
+        virtuals.removeAll { $0.id == id }
+        log(source, "删除虚拟屏：\(v.name)")
+        persist()
+    }
+
+    public func toggleVirtual(id: String, source: EventSource = .mac) {
+        guard let i = virtuals.firstIndex(where: { $0.id == id }) else { return }
+        if virtuals[i].enabled {
+            // 禁用虚拟屏前同样要保证仍有画面输出。
+            if !displays.contains(where: \.online) && enabledVirtualCount <= 1 {
+                reject(.wouldLeaveNoDisplay)
+                return
+            }
+            virtualBackend.unmount(id: id)
+            virtuals[i].enabled = false
+        } else {
+            do { try virtualBackend.mount(virtuals[i]) } catch {
+                toast("挂载虚拟屏失败：\(error.localizedDescription)", .error)
+                log(.sys, "挂载虚拟屏失败：\(error.localizedDescription)")
+                return
+            }
+            virtuals[i].enabled = true
+        }
+        log(source, "\(virtuals[i].enabled ? "启用" : "禁用")虚拟屏：\(virtuals[i].name)（配置保留）")
+        persist()
+    }
+
+    // MARK: - 设置
+
+    public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        var s = settings
+        mutate(&s)
+        guard s != settings else { return }
+        settings = s
+        persist()
+        onSettingsChanged?(s)
+    }
+
+    // MARK: - 场景
+
+    public func scene(id: String) -> SceneDefinition? { scenes.first { $0.id == id } }
+
+    @discardableResult
+    public func createCustomScene(name: String, icon: SceneIcon, actions: [SceneActionKey], shortcut: KeyCombo?) -> SceneDefinition? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let valid = actions.filter { SceneActionKey.userSelectable.contains($0) }
+        guard !trimmed.isEmpty, !valid.isEmpty else { return nil }
+        let scene = SceneDefinition(id: "custom_" + UUID().uuidString.prefix(8).lowercased(), name: trimmed, icon: icon,
+                                    shortcut: shortcut, custom: true, actions: valid)
+        scenes.append(scene)
+        log(.mac, "新建自定义场景「\(trimmed)」（\(valid.count) 个原子动作\(shortcut.map { " · 快捷键 \($0.display)" } ?? "")）")
+        persist()
+        onScenesChanged?()
+        return scene
+    }
+
+    public func deleteCustomScene(id: String) {
+        guard sceneRun == nil, let idx = scenes.firstIndex(where: { $0.id == id && $0.custom }) else { return }
+        let removed = scenes.remove(at: idx)
+        log(.mac, "删除自定义场景「\(removed.name)」")
+        toast("已删除场景「\(removed.name)」")
+        persist()
+        onScenesChanged?()
+    }
+
+    public func setShortcut(sceneID: String, _ combo: KeyCombo?) {
+        guard let i = scenes.firstIndex(where: { $0.id == sceneID }) else { return }
+        scenes[i].shortcut = combo
+        persist()
+        onScenesChanged?()
+    }
+
+    public func setLockOverride(sceneID: String, _ mode: LockMode?) {
+        guard let i = scenes.firstIndex(where: { $0.id == sceneID }) else { return }
+        scenes[i].lockOverride = mode
+        persist()
+    }
+
+    /// 某个快捷键是否已被其他场景占用。
+    public func sceneUsing(shortcut: KeyCombo, excluding id: String? = nil) -> SceneDefinition? {
+        scenes.first { $0.shortcut == shortcut && $0.id != id }
+    }
+
+    public func runScene(id: String, source: EventSource = .mac) async {
+        guard sceneRun == nil else {
+            toast("已有场景正在执行", .warn)
+            return
+        }
+        guard let scene = scene(id: id), !scene.actions.isEmpty else { return }
+        sceneRun = SceneRun(id: id, index: 0)
+        let label: String
+        switch source {
+        case .watch: label = "Apple Watch 腕上控屏"
+        case .phone: label = "iPhone 遥控"
+        case .ble: label = "蓝牙联动"
+        default: label = "Mac 快捷键/面板"
+        }
+        log(.scene, "触发场景「\(scene.name)」（来源：\(label)）")
+        for (i, action) in scene.actions.enumerated() {
+            sceneRun?.index = i
+            if sceneStepDelay > .zero { try? await Task.sleep(for: sceneStepDelay) }
+            perform(action, in: scene)
+        }
+        sceneRun?.index = scene.actions.count
+        if sceneStepDelay > .zero { try? await Task.sleep(for: sceneStepDelay) }
+        sceneRun = nil
+        log(.scene, "场景「\(scene.name)」执行完成")
+        toast("场景「\(scene.name)」执行完成")
+    }
+
+    private func perform(_ action: SceneActionKey, in scene: SceneDefinition) {
+        switch action {
+        case .awakeOn: setAwake(true, mode: .forever, source: .scene)
+        case .awakeOff: setAwake(false, mode: .forever, source: .scene)
+        case .vscreenOn:
+            if let v = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }) {
+                if !v.enabled { toggleVirtual(id: v.id, source: .scene) }
+            } else {
+                addVirtual(AwayVirtualDisplay.makeConfig(), source: .scene)
+            }
+        case .vscreenOff:
+            if let v = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }), v.enabled {
+                toggleVirtual(id: v.id, source: .scene)
+            }
+        case .extOff: setAllExternal(false, source: .scene)
+        case .extOn: setAllExternal(true, source: .scene)
+        case .lockApp: lock(source: .scene, override: .app)
+        case .lockSys: lock(source: .scene, override: .system)
+        case .unlockApp: unlockAppLock(source: .scene)
+        case .lockDefault: lock(source: .scene, override: scene.lockOverride)
+        case .awakeReleaseAuto:
+            if awake.on {
+                awake.auto = true
+                afterDisplayChange(source: .scene, wasAllOff: false)
+            }
+        }
+    }
+
+    // MARK: - 近场联动入口（第二阶段由蓝牙模块调用）
+
+    /// 传感设备离座并通过防抖后：断开全部外接屏，按需锁屏。
+    public func performAwayAction(source: EventSource, lock shouldLock: Bool) {
+        setAllExternal(false, source: source)
+        if shouldLock { lock(source: source) }
+    }
+
+    /// 传感设备回座并通过 RSSI 校验后：恢复外接屏，应用锁免密撤除。
+    public func performReturnAction(source: EventSource) {
+        setAllExternal(true, source: source)
+        if lockState == .app { unlockAppLock(source: .ble) }
+    }
+
+    // MARK: - 持久化
+
+    private func persist() {
+        store?.save(PersistedState(settings: settings, scenes: scenes, virtuals: virtuals, awakeMode: awake.mode))
+    }
+}
