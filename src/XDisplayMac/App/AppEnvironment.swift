@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             AppEnvironment.shared.start()
             #if DEBUG
+            if CommandLine.arguments.contains("--selftest") { DebugSelfTest.run() }
             if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
                 DebugSnapshot.run(into: CommandLine.arguments[i + 1])
             }

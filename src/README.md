@@ -29,6 +29,8 @@ xcodebuild -project XDisplay.xcodeproj -scheme XDisplayMac -derivedDataPath buil
 
 Debug 构建支持 `xDisplay --snapshot <目录>`：把主窗口各页面渲染成 PNG 后退出，不需要屏幕录制权限，用于对照 `prototype/DESIGN_SPEC.md` 检查界面。
 
+Debug 构建还支持 `xDisplay --selftest`，在真实系统上依次验证虚拟屏、断开 / 恢复一台非主显示器、防休眠断言、应用锁遮罩与热键注册（运行时屏幕会短暂闪动，40 秒看门狗会强制恢复全部显示器）。加 `--only=power` 只测不影响显示的部分。
+
 ## 架构
 
 `XDisplayController`（Core）持有全部状态并实现业务规则。它只通过协议访问系统：

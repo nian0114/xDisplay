@@ -274,7 +274,7 @@ public final class XDisplayController {
 
     public func setAwake(_ on: Bool, mode: AwakeMode?, source: EventSource = .mac) {
         if on {
-            do { try power.acquire(reason: "xDisplay 防休眠") } catch {
+            do { try power.acquire(reason: "xDisplay keep awake") } catch {
                 toast("激活防休眠失败：\(error.localizedDescription)", .error)
                 log(.sys, "激活防休眠失败：\(error.localizedDescription)")
                 return
