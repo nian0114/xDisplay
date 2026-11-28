@@ -7,6 +7,7 @@
 | `XDisplayCore/` | Swift Package，含两个库：`XDisplayProtocol`（跨平台线上协议，iOS / watchOS 共用）与 `XDisplayCore`（状态机、场景引擎、近场引擎、配对与命令路由、局域网服务），不依赖 UI，`swift test` 即可运行 |
 | `XDisplayMac/` | macOS 应用。SwiftUI 界面 + 系统适配层（`System/`） |
 | `XDisplayMacTests/` | 应用层测试 |
+| `android/` | Android 应用（Kotlin + Jetpack Compose），详见下文「第三阶段」 |
 | `Tools/XDisplayTestClient/` | 命令行「假手机」，对着真实运行的 Mac 应用做联调（见下） |
 | `project.yml` | XcodeGen 工程描述，`*.xcodeproj` 由它生成，不入库 |
 
@@ -78,6 +79,44 @@ swift run xdisplay-testclient live-test '<PAIRING_URL>'   # 配对、命令、�
 - 系统偏好里的「允许手机 / 手表连接」可关闭全部监听与广播。
 
 已知限制：BLE 通道在本机只验证到「GATT 服务注册并开始广播」。没有第二台蓝牙设备，端到端连接需要等手机 / 手表端（第三、四阶段）才能验证；分片、命令路由与近场判定已由单元测试和局域网联调覆盖。
+
+## 第三阶段：Android 应用
+
+目录 `android/`，三个 Gradle 模块：
+
+| 模块 | 内容 | 能否在本机直接测试 |
+|---|---|---|
+| `:protocol` | 线上协议的 Kotlin 实现（信封加密、X25519 配对、BLE 分片、报文类型），纯 JVM | `./gradlew :protocol:test` |
+| `:client` | 传输抽象、`PairingClient`、`MacLink`（双通道监督、退避重连、ack、时钟校正、RSSI 上报），纯 JVM | `./gradlew :client:test` |
+| `:app` | Compose 界面、局域网 WebSocket(OkHttp)、NSD 发现、BLE GATT 中心、前台服务、Keystore 保险箱 | 模拟器 / 真机 |
+
+环境：JDK 21、Android SDK（compileSdk 36，minSdk 28）、AGP 8.13、Gradle 8.14、Kotlin 2.2。`local.properties` 里写 `sdk.dir=…`（不入库）。
+
+```sh
+cd src/android
+./gradlew :protocol:test :client:test        # 54 个 JVM 测试
+./gradlew :app:assembleDebug                 # 调试包
+./gradlew :app:assembleRelease               # 发布包（R8 混淆，约 5 MB，需自行签名）
+python3 scripts/e2e_emulator.py              # 模拟器 + 真实 Mac 应用的端到端回归
+```
+
+功能与原型里 iPhone 的三个页面一致：
+
+- **状态遥控**：Mac 状态、外接屏开关、一键断开 / 恢复、防休眠、应用锁 / 系统锁、虚拟屏开关与 1080p / 4K 快速新建、执行场景。
+- **近场自动化**：离座 / 回座状态、本机 BLE 信号强度、总开关、触发优先级、离开自动锁屏、靠近阈值、防抖，以及「上报近场信号」「后台保持连接」两个本机开关。
+- **设备与通道**：已绑定的 Mac、局域网优先 / 强制 BLE 策略、重新配对、同步状态、忘记这台 Mac。
+
+安全相关：配对密钥由 Android Keystore 里不可导出的 AES 密钥加密后保存；扫码配对会核对二维码里的 Mac 公钥（防中间人）；配对时校验 Mac 的 confirm；设置了 `usesCleartextTraffic` 仅为允许局域网内的 `ws://`，内容已由应用层 AES-GCM 加密。
+
+与 Swift 实现的一致性由共享的测试向量保证：加密向量、配对向量（`docs/PROTOCOL.md`），以及由 Swift 生成、Kotlin 读取的 `docs/fixtures/wire-messages.json`（两端任何一侧改动 JSON 格式都会让对方的测试失败）。
+
+已知限制：
+
+- **BLE 没有在真实硬件上验证过。** 模拟器没有蓝牙，开发机上连接的那台真机在测试期间没有完成开机。`BleGattTransport` 只做过编译与代码审查，分片与消息处理由 JVM 测试覆盖。第一次在真机上跑通前，请把它视为未验证。
+- 原型里「生效条件」（仅在指定 Wi-Fi / 时间段内生效）在原型中也是占位开关，没有实现。
+- 手动输入配对码依赖 Bonjour 发现，模拟器的 NAT 网络不转发 mDNS，所以这条路径没有实测；扫码 / 深链路径已实测。
+- 只支持绑定一台 Mac。
+- Android 14+ 对前台服务有限制：「后台保持连接」只能在用户打开应用时开启。
 
 ## 第一阶段范围
 
