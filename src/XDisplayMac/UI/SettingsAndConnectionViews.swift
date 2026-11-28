@@ -1,6 +1,7 @@
 import ServiceManagement
 import SwiftUI
 import XDisplayCore
+import XDisplayProtocol
 
 struct SettingsView: View {
     @Environment(XDisplayController.self) private var controller
@@ -62,11 +63,24 @@ struct SettingsView: View {
                 SetRow(title: "全局快捷键", subtitle: "使用系统热键注册，不监听键盘输入，无需辅助功能权限") {
                     Tag(text: "无需授权", tone: .on)
                 }
-                SetRow(title: "本地网络", subtitle: "用于 Bonjour 发现与局域网通信") { Tag(text: "第二阶段启用", tone: .off) }
-                SetRow(title: "蓝牙", subtitle: "用于与手机、手表建立近场感知链路", last: true) { Tag(text: "第二阶段启用", tone: .off) }
+                SetRow(title: "本地网络", subtitle: "用于 Bonjour 发现与局域网通信；仅接受私有网段来源") {
+                    channelTag(.lan)
+                }
+                SetRow(title: "蓝牙", subtitle: "用于与手机、手表建立近场感知链路", last: true) {
+                    channelTag(.ble)
+                }
             }
         }
         .onDisappear { recorder.stop() }
+    }
+
+    @ViewBuilder
+    private func channelTag(_ c: ChannelKind) -> some View {
+        let st = AppEnvironment.shared.hub.status(of: c)
+        if !controller.settings.remoteEnabled { Tag(text: "已关闭", tone: .off) }
+        else if st.isReady { Tag(text: "运行中", tone: .on) }
+        else if case .unavailable = st { Tag(text: "需要授权", tone: .red) }
+        else { Tag(text: "启动中", tone: .off) }
     }
 
     private func toggleRow(_ title: String, _ sub: String, _ kp: WritableKeyPath<AppSettings, Bool>, last: Bool = false) -> some View {
@@ -86,22 +100,6 @@ struct SettingsView: View {
             }
             controller.updateSettings { $0.appUnlockKey = combo }
             return true
-        }
-    }
-}
-
-/// 第二阶段（蓝牙 / 局域网联动）的占位页，仅展示规划中的通道，不提供假数据。
-struct ConnectionView: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("联动与连接").pageTitle().padding(.bottom, 4)
-            Text("三通道传输架构（局域网 WebSocket + BLE GATT 蓝牙直连 + Server 中继）").pageDesc().padding(.bottom, 16)
-            SetGroup {
-                SetRow(title: "局域网控制服务（主通道）", subtitle: "Bonjour 广播 · 毫秒级状态快照同步") { Tag(text: "第二阶段", tone: .orange) }
-                SetRow(title: "BLE GATT 蓝牙控制服务（近场 / 弱网直连）", subtitle: "加密短帧控制 · 支持 iPhone 与 Apple Watch 无网直控") { Tag(text: "第二阶段", tone: .orange) }
-                SetRow(title: "双向指令鉴权", subtitle: "配对令牌 + 时间戳签名校验，防止未授权设备下发控屏指令", last: true) { Tag(text: "第二阶段", tone: .orange) }
-            }
-            NoticeBar(icon: "info.circle", text: "配对、近场离座 / 回座联动将在第二阶段（蓝牙连接）上线。本机的断屏、锁屏、防休眠与场景能力已可独立使用。")
         }
     }
 }

@@ -132,6 +132,7 @@ struct RemoteHarness {
         hub = RemoteHub(controller: base.controller, engine: engine, pairing: pairing, secrets: secrets, scheduler: base.clock)
         hub.attach(transport)
         hub.start()
+        hub.setTransportsEnabled(true)
     }
 
     /// 创建并配对一台设备。

@@ -22,6 +22,9 @@ targets:
       - path: XDisplayMac
     dependencies:
       - package: XDisplayCore
+        product: XDisplayCore
+      - package: XDisplayCore
+        product: XDisplayProtocol
     settings:
       base:
         PRODUCT_NAME: xDisplay

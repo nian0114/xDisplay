@@ -1,6 +1,7 @@
 import AppKit
 import ServiceManagement
 import XDisplayCore
+import XDisplayProtocol
 
 /// 组装真实系统适配器与核心控制器的应用级单例。
 @MainActor
@@ -10,9 +11,15 @@ final class AppEnvironment {
     let controller: XDisplayController
     let shortcuts: ShortcutManager
     let navigation = Navigation()
+    let engine: ProximityEngine
+    let pairing = PairingManager()
+    let hub: RemoteHub
+
     private let overlay = AppLockOverlay()
     private let displayBackend = CGDisplayBackend()
     private let virtualBackend = CGVirtualDisplayBackend()
+    private var lan: LANServer?
+    private var ble: BLEPeripheralTransport?
 
     private init() {
         let storeURL = FileManager.default
@@ -26,7 +33,10 @@ final class AppEnvironment {
             appLockPresenter: overlay,
             store: JSONFileStore(url: storeURL)
         )
+        controller.macName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         shortcuts = ShortcutManager(controller: controller)
+        engine = ProximityEngine(controller: controller)
+        hub = RemoteHub(controller: controller, engine: engine, pairing: pairing, secrets: KeychainSecretStore())
         overlay.attach(controller)
         displayBackend.excludedDisplayIDs = { [virtualBackend] in virtualBackend.activeDisplayIDs }
     }
@@ -37,6 +47,7 @@ final class AppEnvironment {
             self?.shortcuts.reloadSceneShortcuts()
             self?.applyActivationPolicy(s)
             self?.applyAutostart(s)
+            self?.hub.setTransportsEnabled(s.remoteEnabled)
         }
         overlay.onVisibilityChanged = { [weak self] visible in
             self?.shortcuts.setEmergencyKeyActive(visible)
@@ -45,9 +56,38 @@ final class AppEnvironment {
         shortcuts.reloadSceneShortcuts()
         applyActivationPolicy(controller.settings)
         observeSystem()
+        startRemote()
     }
 
-    func shutdown() { controller.shutdown() }
+    func shutdown() {
+        hub.stop()
+        controller.shutdown()
+    }
+
+    // MARK: - 远程通道
+
+    private func startRemote() {
+        // macID 在 controller.start() 后才可用，因此通道在此创建。
+        let lan = LANServer(
+            serviceName: "xDisplay-\(controller.macID.prefix(4))",
+            txt: ["v": String(XDProtocol.version), "mac": controller.macID, "name": controller.macName]
+        )
+        let ble = BLEPeripheralTransport(macID: controller.macID)
+        self.lan = lan
+        self.ble = ble
+        hub.attach(lan)
+        hub.attach(ble)
+        hub.start()
+        hub.setTransportsEnabled(controller.settings.remoteEnabled)
+    }
+
+    /// 当前二维码内容；未处于配对状态返回 nil。
+    func pairingURL() -> PairingURL? {
+        guard let offer = pairing.activeOffer, let port = lan?.port else { return nil }
+        let host = LocalNetwork.primaryIPv4() ?? ProcessInfo.processInfo.hostName
+        return PairingURL(macID: controller.macID, macName: controller.macName, host: host, port: port,
+                          publicKey: offer.publicKey, code: offer.code)
+    }
 
     // MARK: - 系统事件
 
@@ -91,6 +131,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppEnvironment.shared.start()
             #if DEBUG
             if CommandLine.arguments.contains("--selftest") { DebugSelfTest.run() }
+            if CommandLine.arguments.contains("--print-pairing") {
+                // 开发辅助：开始配对并把二维码内容打印到标准输出，供 xdisplay-testclient 使用。
+                Task { @MainActor in
+                    for _ in 0..<50 where AppEnvironment.shared.pairingURL() == nil {
+                        if AppEnvironment.shared.pairing.offer == nil { AppEnvironment.shared.pairing.begin() }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                    print("PAIRING_URL=\(AppEnvironment.shared.pairingURL()?.string ?? "unavailable")")
+                    fflush(stdout)
+                }
+            }
             if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
                 DebugSnapshot.run(into: CommandLine.arguments[i + 1])
             }

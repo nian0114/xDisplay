@@ -91,6 +91,8 @@ public enum Command: Equatable, Sendable {
     case sceneRun(id: String)
     case virtualToggle(id: String)
     case proximity(ProximityPatch)
+    /// 设备主动解除自己与这台 Mac 的配对（"忘记这台 Mac"）。
+    case unpairSelf
 
     public var action: String {
         switch self {
@@ -103,12 +105,13 @@ public enum Command: Equatable, Sendable {
         case .sceneRun: return "scene.run"
         case .virtualToggle: return "virtual.toggle"
         case .proximity: return "prox.settings"
+        case .unpairSelf: return "device.unpair"
         }
     }
 
     public var payload: Payload? {
         switch self {
-        case .stateGet, .unlock: return nil
+        case .stateGet, .unlock, .unpairSelf: return nil
         case .displaySet(let id, let on): return Payload(id: id, on: on)
         case .displayAll(let on): return Payload(on: on)
         case .awakeSet(let on, let mode): return Payload(on: on, mode: mode)
@@ -132,6 +135,7 @@ public enum Command: Equatable, Sendable {
             self = .awakeSet(on: on, mode: p?.mode)
         case "lock": self = .lock(mode: p?.mode)
         case "unlock": self = .unlock
+        case "device.unpair": self = .unpairSelf
         case "scene.run":
             guard let id = p?.id else { return nil }
             self = .sceneRun(id: id)

@@ -114,8 +114,26 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// 物理屏恢复后释放自动防休眠的延迟秒数，0 表示不释放。
     public var releaseDelay = 30
     public var shortcutsOn = true
+    /// 允许手机 / 手表通过局域网与蓝牙连接本机。关闭后不监听任何端口、不广播蓝牙。
+    public var remoteEnabled = true
 
     public init() {}
+
+    // 兼容旧版本写下的状态文件：缺失的新字段使用默认值。
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        autostart = try c.decodeIfPresent(Bool.self, forKey: .autostart) ?? autostart
+        menubarOnly = try c.decodeIfPresent(Bool.self, forKey: .menubarOnly) ?? menubarOnly
+        autoAwake = try c.decodeIfPresent(Bool.self, forKey: .autoAwake) ?? autoAwake
+        autoLock = try c.decodeIfPresent(Bool.self, forKey: .autoLock) ?? autoLock
+        lockMode = try c.decodeIfPresent(LockMode.self, forKey: .lockMode) ?? lockMode
+        appUnlockKey = try c.decodeIfPresent(KeyCombo.self, forKey: .appUnlockKey) ?? appUnlockKey
+        appLockEscalate = try c.decodeIfPresent(Int.self, forKey: .appLockEscalate) ?? appLockEscalate
+        releaseDelay = try c.decodeIfPresent(Int.self, forKey: .releaseDelay) ?? releaseDelay
+        shortcutsOn = try c.decodeIfPresent(Bool.self, forKey: .shortcutsOn) ?? shortcutsOn
+        remoteEnabled = try c.decodeIfPresent(Bool.self, forKey: .remoteEnabled) ?? remoteEnabled
+    }
 }
 
 public struct LogEntry: Identifiable, Equatable, Sendable {

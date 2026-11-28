@@ -22,6 +22,14 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>xDisplay 通过蓝牙与你的 iPhone、Apple Watch 建立近场连接，在你离开或回到座位时自动联动显示器。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>xDisplay 在局域网内与你的手机、手表通信，用于远程控制显示器与接收近场状态。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_xdisplay._tcp</string>
+	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>© xDisplay</string>
 </dict>

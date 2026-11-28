@@ -381,6 +381,40 @@ final class PersistenceTests: XCTestCase {
     }
 }
 
+final class MigrationTests: XCTestCase {
+    /// 第一阶段写下的状态文件没有 proximity / devices / macID，也没有 remoteEnabled。
+    func testPhase1StateFileStillLoads() throws {
+        let legacy = """
+        {"settings":{"autostart":false,"menubarOnly":true,"autoAwake":true,"autoLock":false,"lockMode":"system",
+         "appUnlockKey":{"keyCode":53,"modifiers":2},"appLockEscalate":1800,"releaseDelay":5,"shortcutsOn":true},
+         "scenes":[],"virtuals":[],"awakeMode":"twoHours"}
+        """
+        let state = try JSONDecoder().decode(PersistedState.self, from: Data(legacy.utf8))
+        XCTAssertEqual(state.settings.lockMode, .system)
+        XCTAssertEqual(state.settings.appLockEscalate, 1800)
+        XCTAssertTrue(state.settings.menubarOnly)
+        XCTAssertFalse(state.settings.autoLock)
+        XCTAssertTrue(state.settings.remoteEnabled, "新增字段使用默认值")
+        XCTAssertEqual(state.proximity, ProximitySettings())
+        XCTAssertTrue(state.devices.isEmpty)
+        XCTAssertEqual(state.macID, "")
+        XCTAssertEqual(state.awakeMode, .twoHours)
+    }
+
+    @MainActor
+    func testControllerGeneratesStableMacID() {
+        let h = Harness()
+        let id = h.controller.macID
+        XCTAssertEqual(id.count, 8)
+        XCTAssertEqual(h.store.saved?.macID, id)
+        let again = XDisplayController(displayBackend: FakeDisplayBackend([.builtin]), virtualBackend: FakeVirtualBackend(),
+                                       power: FakePower(), systemLock: FakeLock(), appLockPresenter: FakePresenter(),
+                                       store: h.store, scheduler: ManualScheduler())
+        again.start()
+        XCTAssertEqual(again.macID, id, "重启后标识保持不变")
+    }
+}
+
 final class KeyComboTests: XCTestCase {
     func testDisplay() {
         XCTAssertEqual(KeyCombo.awayDefault.display, "⌥⇧A")

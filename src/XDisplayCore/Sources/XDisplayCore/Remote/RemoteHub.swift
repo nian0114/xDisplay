@@ -47,15 +47,20 @@ public final class RemoteHub: TransportDelegate {
         transport.delegate = self
     }
 
+    /// 启动近场引擎与状态观察。通道是否监听由 `setTransportsEnabled` 单独控制。
     public func start() {
         engine.start()
-        transports.values.forEach { $0.start() }
         trackState()
     }
 
     public func stop() {
         engine.stop()
-        transports.values.forEach { $0.stop() }
+        setTransportsEnabled(false)
+    }
+
+    /// 开启 / 关闭全部通道。关闭后不监听端口、不广播蓝牙，已有连接被断开。
+    public func setTransportsEnabled(_ on: Bool) {
+        transports.values.forEach { on ? $0.start() : $0.stop() }
     }
 
     public func status(of channel: ChannelKind) -> ChannelStatus { channelStatus[channel] ?? .stopped }
@@ -187,6 +192,8 @@ public final class RemoteHub: TransportDelegate {
             let result = execute(cmd, from: device)
             send(.ack(id: msg.id, ok: result.ok, code: result.code, err: result.message), to: id, device: device)
             if cmd == .stateGet { sendState(to: id, device: device, force: true) }
+            // ack 必须在密钥删除之前发出，因此解除配对放在最后。
+            if cmd == .unpairSelf { unpair(deviceID: device.id) }
         default:
             send(.ack(id: msg.id, ok: false, code: "bad_request", err: "未知消息类型"), to: id, device: device)
         }
@@ -256,6 +263,9 @@ public final class RemoteHub: TransportDelegate {
             let before = controller.virtuals.first { $0.id == id }?.enabled
             controller.toggleVirtual(id: id, source: src)
             return controller.virtuals.first { $0.id == id }?.enabled != before ? .success : .fail("blocked", "操作未生效，详见 Mac 日志")
+
+        case .unpairSelf:
+            return .success   // 实际的解除动作在 ack 发出之后执行
 
         case .proximity(let p):
             if let pr = p.priority, ProximityPriority(rawValue: pr) == nil { return .fail("bad_request", "无效的触发优先级") }

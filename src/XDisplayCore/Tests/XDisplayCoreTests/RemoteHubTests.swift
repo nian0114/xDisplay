@@ -188,6 +188,17 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(h.engine.sensors[.phone]?.rssi, -50)
     }
 
+    func testDeviceCanUnpairItself() throws {
+        let h = RemoteHarness()
+        let d = try h.pairedDevice()
+        let ack = try d.command(.unpairSelf)
+        XCTAssertEqual(ack?.ok, true, "ack 应在密钥删除前送达")
+        XCTAssertTrue(h.controller.devices.isEmpty)
+        XCTAssertNil(h.secrets.items["dev-1"])
+        try d.send(.ping)
+        XCTAssertTrue(try d.inbox().isEmpty, "解除后该设备不得再被响应")
+    }
+
     func testPingPong() throws {
         let h = RemoteHarness()
         let d = try h.pairedDevice()

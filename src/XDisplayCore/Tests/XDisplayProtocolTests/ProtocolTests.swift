@@ -141,7 +141,7 @@ final class MessageTests: XCTestCase {
         let cmds: [Command] = [
             .stateGet, .displaySet(id: "x", on: false), .displayAll(on: true), .awakeSet(on: true, mode: "2h"),
             .lock(mode: nil), .lock(mode: "system"), .unlock, .sceneRun(id: "away"), .virtualToggle(id: "v1"),
-            .proximity(ProximityPatch(automation: false, threshold: -70)),
+            .proximity(ProximityPatch(automation: false, threshold: -70)), .unpairSelf,
         ]
         for c in cmds {
             let data = try Wire.encode(WireMessage.cmd(id: "1", c))
