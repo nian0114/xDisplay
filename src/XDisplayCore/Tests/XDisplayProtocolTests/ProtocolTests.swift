@@ -104,6 +104,21 @@ final class PairingTests: XCTestCase {
                        PairingCrypto.confirm(secret: s2, macPublicKey: macPk, devicePublicKey: devPk))
     }
 
+    /// 固定的配对向量：Android / iOS 实现必须得到完全相同的 proof / secret / confirm。
+    func testKnownPairingVector() throws {
+        let macPriv = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data((1...32).map { UInt8($0) }))
+        let devPriv = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data((33...64).map { UInt8($0) }))
+        let macPk = macPriv.publicKey.rawRepresentation, devPk = devPriv.publicKey.rawRepresentation
+        let proof = PairingCrypto.proof(code: "482913", macPublicKey: macPk, devicePublicKey: devPk, deviceID: "dev-1")
+        let secret = try PairingCrypto.deriveSecret(privateKey: devPriv, peerPublicKey: macPk, code: "482913", deviceID: "dev-1")
+        let confirm = PairingCrypto.confirm(secret: secret, macPublicKey: macPk, devicePublicKey: devPk)
+        XCTAssertEqual(macPk.b64(), "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=")
+        XCTAssertEqual(devPk.b64(), "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns=")
+        XCTAssertEqual(proof.b64(), "viKdrgWJoadYUo0WAIOoE+UpJtAo/72odE5bI9aW44o=")
+        XCTAssertEqual(secret.b64(), "wV0rGkZDr/txHtj1B8cBnKEMcn5jSqF9gsvwv6wV6lc=")
+        XCTAssertEqual(confirm.b64(), "Xg9tXI7kvmQFUQSyhgyWWhJ0xcIxri7mfMTBGdWOmsU=")
+    }
+
     func testWrongCodeOrDeviceBreaksProof() {
         let macPk = Data(repeating: 1, count: 32), devPk = Data(repeating: 2, count: 32)
         let proof = PairingCrypto.proof(code: "111111", macPublicKey: macPk, devicePublicKey: devPk, deviceID: "a")
@@ -142,6 +157,8 @@ final class MessageTests: XCTestCase {
             .stateGet, .displaySet(id: "x", on: false), .displayAll(on: true), .awakeSet(on: true, mode: "2h"),
             .lock(mode: nil), .lock(mode: "system"), .unlock, .sceneRun(id: "away"), .virtualToggle(id: "v1"),
             .proximity(ProximityPatch(automation: false, threshold: -70)), .unpairSelf,
+            .virtualAdd(name: nil, width: 1920, height: 1080, hidpi: nil, hz: nil),
+            .virtualAdd(name: "挂机", width: 3840, height: 2160, hidpi: false, hz: 120),
         ]
         for c in cmds {
             let data = try Wire.encode(WireMessage.cmd(id: "1", c))
@@ -154,6 +171,7 @@ final class MessageTests: XCTestCase {
         XCTAssertNil(Command(action: "display.set", payload: Payload(id: "x")))
         XCTAssertNil(Command(action: "awake.set", payload: nil))
         XCTAssertNil(Command(action: "rm -rf", payload: nil))
+        XCTAssertNil(Command(action: "virtual.add", payload: Payload(w: 1920)))
     }
 
     func testPeekTypeDistinguishesPairingFromEnvelope() throws {

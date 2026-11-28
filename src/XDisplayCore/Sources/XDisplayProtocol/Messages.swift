@@ -74,8 +74,16 @@ public struct Payload: Codable, Equatable, Sendable {
     public var on: Bool?
     public var mode: String?
     public var prox: ProximityPatch?
-    public init(id: String? = nil, on: Bool? = nil, mode: String? = nil, prox: ProximityPatch? = nil) {
+    // virtual.add：名称可省略，w / h 为像素
+    public var name: String?
+    public var w: Int?
+    public var h: Int?
+    public var hidpi: Bool?
+    public var hz: Int?
+    public init(id: String? = nil, on: Bool? = nil, mode: String? = nil, prox: ProximityPatch? = nil,
+                name: String? = nil, w: Int? = nil, h: Int? = nil, hidpi: Bool? = nil, hz: Int? = nil) {
         self.id = id; self.on = on; self.mode = mode; self.prox = prox
+        self.name = name; self.w = w; self.h = h; self.hidpi = hidpi; self.hz = hz
     }
 }
 
@@ -90,6 +98,8 @@ public enum Command: Equatable, Sendable {
     case unlock
     case sceneRun(id: String)
     case virtualToggle(id: String)
+    /// 新建并挂载虚拟屏。`name` 缺省时自动命名。
+    case virtualAdd(name: String?, width: Int, height: Int, hidpi: Bool?, hz: Int?)
     case proximity(ProximityPatch)
     /// 设备主动解除自己与这台 Mac 的配对（"忘记这台 Mac"）。
     case unpairSelf
@@ -104,6 +114,7 @@ public enum Command: Equatable, Sendable {
         case .unlock: return "unlock"
         case .sceneRun: return "scene.run"
         case .virtualToggle: return "virtual.toggle"
+        case .virtualAdd: return "virtual.add"
         case .proximity: return "prox.settings"
         case .unpairSelf: return "device.unpair"
         }
@@ -118,6 +129,7 @@ public enum Command: Equatable, Sendable {
         case .lock(let mode): return Payload(mode: mode)
         case .sceneRun(let id), .virtualToggle(let id): return Payload(id: id)
         case .proximity(let p): return Payload(prox: p)
+        case .virtualAdd(let name, let w, let h, let hidpi, let hz): return Payload(name: name, w: w, h: h, hidpi: hidpi, hz: hz)
         }
     }
 
@@ -142,6 +154,9 @@ public enum Command: Equatable, Sendable {
         case "virtual.toggle":
             guard let id = p?.id else { return nil }
             self = .virtualToggle(id: id)
+        case "virtual.add":
+            guard let w = p?.w, let h = p?.h else { return nil }
+            self = .virtualAdd(name: p?.name, width: w, height: h, hidpi: p?.hidpi, hz: p?.hz)
         case "prox.settings":
             guard let prox = p?.prox else { return nil }
             self = .proximity(prox)

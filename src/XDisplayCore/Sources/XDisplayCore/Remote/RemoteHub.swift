@@ -267,6 +267,15 @@ public final class RemoteHub: TransportDelegate {
         case .unpairSelf:
             return .success   // 实际的解除动作在 ack 发出之后执行
 
+        case .virtualAdd(let name, let w, let h, let hidpi, let hz):
+            guard (640...7680).contains(w), (480...4320).contains(h) else { return .fail("bad_request", "分辨率超出范围") }
+            if let hz, ![60, 120].contains(hz) { return .fail("bad_request", "刷新率仅支持 60 或 120") }
+            if let name, name.count > 40 { return .fail("bad_request", "名称过长") }
+            guard controller.virtuals.count < 8 else { return .fail("blocked", "虚拟屏数量已达上限（8）") }
+            let cfg = VirtualDisplayConfig(name: name?.trimmingCharacters(in: .whitespaces).nilIfEmpty ?? "虚拟屏 \(w)×\(h)",
+                                           width: w, height: h, hidpi: hidpi ?? true, hz: hz ?? 60)
+            return controller.addVirtual(cfg, source: src) ? .success : .fail("failed", "创建虚拟屏失败，详见 Mac 日志")
+
         case .proximity(let p):
             if let pr = p.priority, ProximityPriority(rawValue: pr) == nil { return .fail("bad_request", "无效的触发优先级") }
             if let t = p.threshold, !(-100...(-30)).contains(t) { return .fail("bad_request", "阈值需在 -100 到 -30 dBm 之间") }
@@ -427,4 +436,8 @@ public final class RemoteHub: TransportDelegate {
         case .unavailable(let r): return "不可用：\(r)"
         }
     }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

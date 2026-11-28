@@ -167,6 +167,28 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(h.controller.lockState, .app)
     }
 
+    func testVirtualAddValidationAndCreation() throws {
+        let h = RemoteHarness()
+        let d = try h.pairedDevice()
+        XCTAssertEqual(try d.command(.virtualAdd(name: nil, width: 100, height: 100, hidpi: nil, hz: nil))?.code, "bad_request")
+        XCTAssertEqual(try d.command(.virtualAdd(name: nil, width: 1920, height: 1080, hidpi: nil, hz: 75))?.code, "bad_request")
+        XCTAssertEqual(try d.command(.virtualAdd(name: String(repeating: "x", count: 41), width: 1920, height: 1080, hidpi: nil, hz: nil))?.code, "bad_request")
+        XCTAssertTrue(h.controller.virtuals.isEmpty)
+        XCTAssertEqual(try d.command(.virtualAdd(name: nil, width: 1920, height: 1080, hidpi: nil, hz: nil))?.ok, true)
+        XCTAssertEqual(h.controller.virtuals.first?.name, "虚拟屏 1920×1080")
+        XCTAssertEqual(h.controller.virtuals.first?.enabled, true)
+        XCTAssertEqual(try d.command(.virtualAdd(name: "  ", width: 3840, height: 2160, hidpi: false, hz: 120))?.ok, true)
+        XCTAssertEqual(h.controller.virtuals.last?.name, "虚拟屏 3840×2160")
+        XCTAssertEqual(h.controller.virtuals.last?.hidpi, false)
+    }
+
+    func testVirtualAddIsCapped() throws {
+        let h = RemoteHarness()
+        let d = try h.pairedDevice()
+        for _ in 0..<8 { XCTAssertEqual(try d.command(.virtualAdd(name: nil, width: 1920, height: 1080, hidpi: nil, hz: nil))?.ok, true) }
+        XCTAssertEqual(try d.command(.virtualAdd(name: nil, width: 1920, height: 1080, hidpi: nil, hz: nil))?.code, "blocked")
+    }
+
     func testProximitySettingsValidation() throws {
         let h = RemoteHarness()
         let d = try h.pairedDevice()

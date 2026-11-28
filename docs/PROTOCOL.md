@@ -122,6 +122,19 @@ k_m2d = HKDF-SHA256(IKM = secret, salt = 空, info = "xdisplay-v1 m2d", L = 32) 
 
 得到不同结果说明 HKDF 参数、AAD 或字节序有误。
 
+### 配对测试向量
+
+| 项 | 值 |
+|---|---|
+| Mac 私钥（X25519，32 字节） | `01 02 03 … 20` |
+| 设备私钥（X25519，32 字节） | `21 22 23 … 40` |
+| 配对码 / 设备 ID | `482913` / `dev-1` |
+| macPk（base64） | `B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=` |
+| devPk（base64） | `WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns=` |
+| proof（base64） | `viKdrgWJoadYUo0WAIOoE+UpJtAo/72odE5bI9aW44o=` |
+| secret（base64） | `wV0rGkZDr/txHtj1B8cBnKEMcn5jSqF9gsvwv6wV6lc=` |
+| confirm（base64） | `Xg9tXI7kvmQFUQSyhgyWWhJ0xcIxri7mfMTBGdWOmsU=` |
+
 ## 6. 消息
 
 明文 JSON，`t` 为类型。未列出的字段忽略；未知类型会得到 `bad_request` 的 ack。
@@ -155,6 +168,7 @@ k_m2d = HKDF-SHA256(IKM = secret, salt = 空, info = "xdisplay-v1 m2d", L = 32) 
 | `unlock` | | 仅能解除应用锁；系统锁屏必须在 Mac 上用 Touch ID / 密码解锁 |
 | `scene.run` | `{id}` | 执行场景，ack 表示已开始，进度见快照 `sceneRun` |
 | `virtual.toggle` | `{id}` | 启用 / 禁用虚拟屏 |
+| `virtual.add` | `{name?, w, h, hidpi?, hz?}` | 新建并挂载虚拟屏。`w` 640…7680、`h` 480…4320、`hz` 为 60 或 120，最多 8 个；`name` 缺省为「虚拟屏 W×H」 |
 | `prox.settings` | `{prox:{automation?, autoLock?, watchProximity?, priority?, threshold?, debounce?}}` | `priority`：`watch`/`phone`/`any`；`threshold` −100…−30；`debounce` 1…60 |
 | `device.unpair` | | 解除本设备与这台 Mac 的配对，ack 之后连接被关闭 |
 
