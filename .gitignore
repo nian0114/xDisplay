@@ -6,3 +6,12 @@ DerivedData/
 xcuserdata/
 .swiftpm/
 *.xcworkspace/xcuserdata/
+
+# Android
+.gradle/
+local.properties
+*.iml
+.idea/
+.kotlin/
+*.apk
+*.aab

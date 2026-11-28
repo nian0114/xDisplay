@@ -1,0 +1,284 @@
+{
+  "ack" : {
+    "code" : "blocked",
+    "err" : "不能断开最后一块屏",
+    "id" : "r1",
+    "ok" : false,
+    "t" : "ack"
+  },
+  "ack.ok" : {
+    "id" : "r2",
+    "ok" : true,
+    "t" : "ack"
+  },
+  "cmd.awake.set" : {
+    "a" : "awake.set",
+    "id" : "d",
+    "p" : {
+      "mode" : "4h",
+      "on" : true
+    },
+    "t" : "cmd"
+  },
+  "cmd.device.unpair" : {
+    "a" : "device.unpair",
+    "id" : "l",
+    "t" : "cmd"
+  },
+  "cmd.display.all" : {
+    "a" : "display.all",
+    "id" : "c",
+    "p" : {
+      "on" : true
+    },
+    "t" : "cmd"
+  },
+  "cmd.display.set" : {
+    "a" : "display.set",
+    "id" : "b",
+    "p" : {
+      "id" : "uuid-1",
+      "on" : false
+    },
+    "t" : "cmd"
+  },
+  "cmd.lock" : {
+    "a" : "lock",
+    "id" : "e",
+    "p" : {
+      "mode" : "system"
+    },
+    "t" : "cmd"
+  },
+  "cmd.prox.settings" : {
+    "a" : "prox.settings",
+    "id" : "k",
+    "p" : {
+      "prox" : {
+        "autoLock" : true,
+        "automation" : false,
+        "debounce" : 10,
+        "priority" : "phone",
+        "threshold" : -70,
+        "watchProximity" : false
+      }
+    },
+    "t" : "cmd"
+  },
+  "cmd.scene.run" : {
+    "a" : "scene.run",
+    "id" : "g",
+    "p" : {
+      "id" : "away"
+    },
+    "t" : "cmd"
+  },
+  "cmd.state.get" : {
+    "a" : "state.get",
+    "id" : "a",
+    "t" : "cmd"
+  },
+  "cmd.unlock" : {
+    "a" : "unlock",
+    "id" : "f",
+    "t" : "cmd"
+  },
+  "cmd.virtual.add" : {
+    "a" : "virtual.add",
+    "id" : "i",
+    "p" : {
+      "h" : 1080,
+      "hidpi" : false,
+      "hz" : 120,
+      "name" : "测试",
+      "w" : 1920
+    },
+    "t" : "cmd"
+  },
+  "cmd.virtual.add.min" : {
+    "a" : "virtual.add",
+    "id" : "j",
+    "p" : {
+      "h" : 2160,
+      "w" : 3840
+    },
+    "t" : "cmd"
+  },
+  "cmd.virtual.toggle" : {
+    "a" : "virtual.toggle",
+    "id" : "h",
+    "p" : {
+      "id" : "v1"
+    },
+    "t" : "cmd"
+  },
+  "hello" : {
+    "app" : "1.0",
+    "channel" : "ble",
+    "t" : "hello"
+  },
+  "pair.challenge" : {
+    "mac" : {
+      "id" : "53f2cf28",
+      "name" : "Nian的MacBook"
+    },
+    "pk" : "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=",
+    "t" : "pair.challenge",
+    "v" : 1
+  },
+  "pair.err" : {
+    "code" : "bad_proof",
+    "msg" : "配对码不正确",
+    "t" : "pair.err"
+  },
+  "pair.ok" : {
+    "confirm" : "Xg9tXI7kvmQFUQSyhgyWWhJ0xcIxri7mfMTBGdWOmsU=",
+    "mac" : {
+      "id" : "53f2cf28",
+      "name" : "Nian的MacBook"
+    },
+    "t" : "pair.ok"
+  },
+  "pair.req" : {
+    "dev" : {
+      "id" : "dev-1",
+      "kind" : "phone",
+      "name" : "Pixel",
+      "platform" : "android"
+    },
+    "pk" : "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns=",
+    "proof" : "viKdrgWJoadYUo0WAIOoE+UpJtAo/72odE5bI9aW44o=",
+    "t" : "pair.req"
+  },
+  "ping" : {
+    "t" : "ping"
+  },
+  "prox" : {
+    "rssi" : -52,
+    "sensor" : "watch",
+    "t" : "prox"
+  },
+  "state" : {
+    "s" : {
+      "awake" : {
+        "mode" : "2h",
+        "on" : true,
+        "remain" : 7100
+      },
+      "displays" : [
+        {
+          "builtin" : true,
+          "conn" : "内置",
+          "id" : "builtin",
+          "name" : "内建显示器",
+          "online" : true,
+          "res" : "3024 × 1964 · 120Hz"
+        },
+        {
+          "builtin" : false,
+          "conn" : "外接",
+          "id" : "uuid-1",
+          "name" : "DELL U2518D",
+          "online" : false,
+          "res" : "2560 × 1440 · 60Hz"
+        }
+      ],
+      "lock" : "app",
+      "lockMode" : "app",
+      "mac" : {
+        "id" : "53f2cf28",
+        "name" : "Nian的MacBook"
+      },
+      "prox" : {
+        "autoLock" : false,
+        "automation" : true,
+        "countdown" : 3,
+        "debounce" : 5,
+        "phase" : "leaving",
+        "priority" : "watch",
+        "sensors" : [
+          {
+            "connected" : true,
+            "kind" : "watch",
+            "rssi" : -46
+          },
+          {
+            "connected" : false,
+            "kind" : "phone"
+          }
+        ],
+        "threshold" : -60,
+        "watchProximity" : true
+      },
+      "rev" : 7,
+      "sceneRun" : {
+        "id" : "away",
+        "index" : 2
+      },
+      "scenes" : [
+        {
+          "custom" : false,
+          "icon" : "moon",
+          "id" : "away",
+          "name" : "AI 离座挂机",
+          "shortcut" : "⌥⇧A"
+        },
+        {
+          "custom" : true,
+          "icon" : "shield",
+          "id" : "custom_1",
+          "name" : "会议"
+        }
+      ],
+      "virtuals" : [
+        {
+          "enabled" : true,
+          "hidpi" : true,
+          "hz" : 60,
+          "id" : "v1",
+          "name" : "挂机虚拟屏",
+          "res" : "3840 × 2160"
+        }
+      ]
+    },
+    "t" : "state"
+  },
+  "state.bare" : {
+    "s" : {
+      "awake" : {
+        "mode" : "forever",
+        "on" : false
+      },
+      "displays" : [
+
+      ],
+      "lock" : "none",
+      "lockMode" : "system",
+      "mac" : {
+        "id" : "53f2cf28",
+        "name" : "Nian的MacBook"
+      },
+      "prox" : {
+        "autoLock" : true,
+        "automation" : false,
+        "countdown" : 0,
+        "debounce" : 60,
+        "phase" : "near",
+        "priority" : "any",
+        "sensors" : [
+
+        ],
+        "threshold" : -85,
+        "watchProximity" : false
+      },
+      "rev" : 0,
+      "scenes" : [
+
+      ],
+      "virtuals" : [
+
+      ]
+    },
+    "t" : "state"
+  }
+}
