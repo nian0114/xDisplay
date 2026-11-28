@@ -1,0 +1,32 @@
+#if DEBUG
+import AppKit
+import XDisplayCore
+
+/// 开发辅助：`xDisplay --snapshot <目录>` 把主窗口各页面渲染为 PNG 后退出。不需要屏幕录制权限。
+@MainActor
+enum DebugSnapshot {
+    static func run(into dir: String) {
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        Task { @MainActor in
+            NSApp.activate(ignoringOtherApps: true)
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let window = NSApp.windows.first(where: { $0.title == "xDisplay" && $0.contentView != nil }) else {
+                print("snapshot: no main window")
+                NSApp.terminate(nil)
+                return
+            }
+            window.setContentSize(NSSize(width: 860, height: 560))
+            for r in Route.allCases {
+                AppEnvironment.shared.navigation.route = r
+                try? await Task.sleep(for: .seconds(0.6))
+                if let v = window.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(r.rawValue).png"))
+                    print("snapshot: \(r.rawValue)")
+                }
+            }
+            NSApp.terminate(nil)
+        }
+    }
+}
+#endif

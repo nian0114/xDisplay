@@ -1,0 +1,306 @@
+import SwiftUI
+import XDisplayCore
+
+struct ScenesView: View {
+    @Environment(XDisplayController.self) private var controller
+    @State private var recorder = ShortcutRecorder()
+    @State private var showNewScene = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("场景与快捷键").pageTitle().padding(.bottom, 4)
+            Text("原子动作组合为场景宏 · 全局快捷键在任意 App 内均可触发（可直接按键盘组合测试）")
+                .pageDesc().padding(.bottom, 16)
+
+            SetGroup {
+                SetRow(title: "全局快捷键总开关", subtitle: "关闭后所有已录制快捷键暂停响应", last: true) {
+                    XSwitch(isOn: Binding(
+                        get: { controller.settings.shortcutsOn },
+                        set: { v in controller.updateSettings { $0.shortcutsOn = v } }
+                    ))
+                }
+            }
+
+            SectionTitle("场景列表（\(controller.scenes.count)）") {
+                Button { showNewScene = true } label: { Label("新建场景", systemImage: "plus") }
+                    .buttonStyle(.xPrimarySmall)
+            }
+
+            VStack(spacing: 8) {
+                ForEach(controller.scenes) { SceneCard(scene: $0, recorder: recorder) }
+            }
+            NoticeBar(icon: "info.circle", text: "支持键盘直触：按 \(KeyCombo.awayDefault.display) 触发「AI 离座挂机」，按 \(KeyCombo.backDefault.display) 触发「办公恢复模式」。")
+        }
+        .sheet(isPresented: $showNewScene) { NewSceneSheet() }
+        .onDisappear { recorder.stop() }
+    }
+}
+
+private struct SceneCard: View {
+    @Environment(XDisplayController.self) private var controller
+    let scene: SceneDefinition
+    let recorder: ShortcutRecorder
+
+    private var run: SceneRun? { controller.sceneRun?.id == scene.id ? controller.sceneRun : nil }
+    private var recording: Bool { recorder.target == scene.id }
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 11) {
+                    scene.icon.image
+                        .font(.system(size: 15))
+                        .foregroundStyle(scene.icon == .sun ? Theme.orange : Theme.accent)
+                        .frame(width: 32, height: 32)
+                        .background((scene.icon == .sun ? Theme.orange : Theme.accent).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(scene.name).font(.system(size: 13, weight: .semibold))
+                            Tag(text: scene.custom ? "自定义" : "内置", tone: scene.custom ? .blue : .off)
+                        }
+                        Text("\(scene.actions.count) 个原子动作 · 顺序执行")
+                            .font(.system(size: 11.5)).foregroundStyle(Theme.txt2)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        Task { await controller.runScene(id: scene.id) }
+                    } label: {
+                        if run != nil { Text("执行中…") } else { Label("执行", systemImage: "play.fill").labelStyle(.titleAndIcon) }
+                    }
+                    .buttonStyle(.xPrimarySmall).disabled(controller.sceneRun != nil)
+                    if scene.custom {
+                        Button("删除") { controller.deleteCustomScene(id: scene.id) }
+                            .buttonStyle(.xDangerSmall).disabled(controller.sceneRun != nil)
+                    }
+                }
+
+                FlowSteps(labels: scene.actions.map(\.label), run: run)
+
+                HStack(spacing: 8) {
+                    Text("全局快捷键").font(.system(size: 11.5)).foregroundStyle(Theme.txt2)
+                    KeyCap(text: recording ? "按下组合键…" : (scene.shortcut?.display ?? "未设置"), recording: recording)
+                    Button(recording ? "取消" : "录制") { toggleRecording() }.buttonStyle(.xSmall)
+                    if scene.shortcut != nil {
+                        Button("清除") { controller.setShortcut(sceneID: scene.id, nil) }.buttonStyle(.xDangerSmall)
+                    }
+                    Spacer(minLength: 0)
+                    if scene.actions.contains(.lockDefault) {
+                        Text("锁屏方式").font(.system(size: 11)).foregroundStyle(Theme.txt2)
+                        Picker("", selection: Binding(
+                            get: { scene.lockOverride },
+                            set: { controller.setLockOverride(sceneID: scene.id, $0) }
+                        )) {
+                            Text("跟随偏好（\(controller.settings.lockMode == .app ? "应用锁" : "系统锁")）").tag(LockMode?.none)
+                            Text("xDisplay 应用锁").tag(LockMode?.some(.app))
+                            Text("macOS 系统锁").tag(LockMode?.some(.system))
+                        }
+                        .labelsHidden().frame(width: 190)
+                    } else {
+                        Text("录制时自动检测快捷键冲突").font(.system(size: 11)).foregroundStyle(Theme.txt3)
+                    }
+                }
+            }
+        }
+    }
+
+    private func toggleRecording() {
+        if recording { recorder.stop(); return }
+        recorder.start(target: scene.id) { combo in
+            guard combo.isValidGlobalShortcut else {
+                controller.toast("快捷键需包含 ⌃、⌥ 或 ⌘ 之一", .warn)
+                return false
+            }
+            if let other = controller.sceneUsing(shortcut: combo, excluding: scene.id) {
+                controller.toast("\(combo.display) 已被「\(other.name)」使用", .warn)
+                return false
+            }
+            controller.setShortcut(sceneID: scene.id, combo)
+            if AppEnvironment.shared.shortcuts.failedSceneIDs.contains(scene.id) {
+                controller.toast("\(combo.display) 已被系统或其他应用占用", .warn)
+            }
+            return true
+        }
+    }
+}
+
+/// 步骤链：已完成 / 执行中高亮。
+struct FlowSteps: View {
+    let labels: [String]
+    var run: SceneRun?
+
+    var body: some View {
+        FlowLayout(spacing: 5) {
+            ForEach(Array(labels.enumerated()), id: \.offset) { i, label in
+                HStack(spacing: 5) {
+                    Text("\(i + 1). \(label)")
+                        .font(.system(size: 11, weight: state(i) == .idle ? .medium : .semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .foregroundStyle(color(state(i)).fg)
+                        .background(color(state(i)).bg, in: RoundedRectangle(cornerRadius: 5))
+                    if i < labels.count - 1 {
+                        Text("→").font(.system(size: 10)).foregroundStyle(Color(hex: 0xC7C7CC))
+                    }
+                }
+            }
+        }
+    }
+
+    private enum StepState { case idle, running, done }
+
+    private func state(_ i: Int) -> StepState {
+        guard let run else { return .idle }
+        return i < run.index ? .done : (i == run.index ? .running : .idle)
+    }
+
+    private func color(_ s: StepState) -> (fg: Color, bg: Color) {
+        switch s {
+        case .idle: return (Theme.txt2, Theme.fill)
+        case .running: return (Color(hex: 0xB26200), Theme.orange.opacity(0.16))
+        case .done: return (Color(hex: 0x1E8E3E), Theme.green.opacity(0.16))
+        }
+    }
+}
+
+struct KeyCap: View {
+    let text: String
+    var recording = false
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+            .frame(minWidth: 54)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .foregroundStyle(recording ? Color(hex: 0xB26200) : Theme.txt)
+            .background(recording ? Theme.orange.opacity(0.14) : Theme.fill, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(recording ? Theme.orange : Color(hex: 0xC7C7CC), lineWidth: 0.5))
+            .opacity(recording ? 0.85 : 1)
+    }
+}
+
+/// 简单的自动换行布局。
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        layout(in: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = layout(in: bounds.width, subviews: subviews)
+        for (i, p) in result.points.enumerated() {
+            subviews[i].place(at: CGPoint(x: bounds.minX + p.x, y: bounds.minY + p.y), proposal: .unspecified)
+        }
+    }
+
+    private func layout(in width: CGFloat, subviews: Subviews) -> (size: CGSize, points: [CGPoint]) {
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxW: CGFloat = 0
+        var points: [CGPoint] = []
+        for s in subviews {
+            let sz = s.sizeThatFits(.unspecified)
+            if x > 0, x + sz.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            points.append(CGPoint(x: x, y: y))
+            x += sz.width + spacing
+            rowH = max(rowH, sz.height)
+            maxW = max(maxW, x - spacing)
+        }
+        return (CGSize(width: maxW, height: y + rowH), points)
+    }
+}
+
+struct NewSceneSheet: View {
+    @Environment(XDisplayController.self) private var controller
+    @Environment(\.dismiss) private var dismiss
+    @State private var recorder = ShortcutRecorder()
+
+    @State private var name = ""
+    @State private var icon: SceneIcon = .sliders
+    @State private var order: [SceneActionKey] = [.awakeOn, .extOff, .lockApp] +
+        SceneActionKey.userSelectable.filter { ![.awakeOn, .extOff, .lockApp].contains($0) }
+    @State private var selected: Set<SceneActionKey> = [.awakeOn, .extOff, .lockApp]
+    @State private var shortcut: KeyCombo?
+
+    private var chosen: [SceneActionKey] { order.filter(selected.contains) }
+    private var valid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !chosen.isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("新建自定义场景").font(.system(size: 15, weight: .bold)).padding(.bottom, 14)
+            HStack(alignment: .top, spacing: 10) {
+                label("场景名称") { TextField("例如：纯推理挂机、会议防窥", text: $name).textFieldStyle(.roundedBorder) }
+                    .frame(maxWidth: .infinity)
+                label("图标") {
+                    Picker("", selection: $icon) { ForEach(SceneIcon.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden()
+                }.frame(width: 130)
+            }
+            label("勾选并排序原子动作（按自上而下顺序执行）") {
+                VStack(spacing: 5) {
+                    ForEach(Array(order.enumerated()), id: \.element) { idx, key in
+                        HStack(spacing: 8) {
+                            Toggle("", isOn: Binding(
+                                get: { selected.contains(key) },
+                                set: { if $0 { selected.insert(key) } else { selected.remove(key) } }
+                            )).labelsHidden().toggleStyle(.checkbox)
+                            Text(key.label).font(.system(size: 12, weight: .medium))
+                            Spacer()
+                            Button { order.swapAt(idx, idx - 1) } label: { Image(systemName: "arrow.up") }
+                                .buttonStyle(.xSmall).disabled(idx == 0).help("上移")
+                            Button { order.swapAt(idx, idx + 1) } label: { Image(systemName: "arrow.down") }
+                                .buttonStyle(.xSmall).disabled(idx == order.count - 1).help("下移")
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(selected.contains(key) ? Theme.accent.opacity(0.10) : Theme.fill, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+                .padding(6).frame(maxHeight: 210)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.hairlineStrong, lineWidth: 0.5))
+                NoticeBar(icon: "info.circle", text: chosen.isEmpty ? "尚未选择原子动作"
+                          : chosen.enumerated().map { "\($0 + 1). \($1.label)" }.joined(separator: "  →  "))
+            }
+            label("初始快捷键（可选，创建后也可在列表中随时录制）") {
+                HStack(spacing: 8) {
+                    KeyCap(text: recorder.target != nil ? "按下组合键…" : (shortcut?.display ?? "未设置"), recording: recorder.target != nil)
+                    Button(recorder.target != nil ? "取消" : "录制组合键") { toggleRecord() }.buttonStyle(.xSmall)
+                    if shortcut != nil { Button("清除") { shortcut = nil }.buttonStyle(.xDangerSmall) }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("取消") { recorder.stop(); dismiss() }.buttonStyle(.x).keyboardShortcut(.cancelAction)
+                Button("创建场景") {
+                    recorder.stop()
+                    if controller.createCustomScene(name: name, icon: icon, actions: chosen, shortcut: shortcut) != nil { dismiss() }
+                }
+                .buttonStyle(.xPrimary).keyboardShortcut(.defaultAction).disabled(!valid)
+            }
+            .padding(.top, 8)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 18)
+        .frame(width: 430)
+        .background(Theme.windowBG)
+        .onDisappear { recorder.stop() }
+    }
+
+    private func toggleRecord() {
+        if recorder.target != nil { recorder.stop(); return }
+        recorder.start(target: "newScene") { combo in
+            guard combo.isValidGlobalShortcut else {
+                controller.toast("快捷键需包含 ⌃、⌥ 或 ⌘ 之一", .warn); return false
+            }
+            if let other = controller.sceneUsing(shortcut: combo) {
+                controller.toast("\(combo.display) 已被「\(other.name)」使用", .warn); return false
+            }
+            shortcut = combo
+            return true
+        }
+    }
+
+    private func label<C: View>(_ text: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(text).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.txt2)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 12)
+    }
+}

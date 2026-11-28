@@ -49,6 +49,7 @@ final class FakeLock: SystemLockBackend {
     }
 }
 
+@MainActor
 final class FakePresenter: AppLockPresenter {
     private(set) var visible = false
     func show() { visible = true }

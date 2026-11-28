@@ -100,7 +100,8 @@ public struct VirtualDisplayConfig: Identifiable, Codable, Equatable, Sendable {
 }
 
 public struct AppSettings: Codable, Equatable, Sendable {
-    public var autostart = true
+    /// 开机自启动。默认关闭，由用户在系统偏好中主动开启。
+    public var autostart = false
     public var menubarOnly = false
     /// 断屏自动防休眠。
     public var autoAwake = true

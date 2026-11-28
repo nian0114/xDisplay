@@ -25,7 +25,8 @@ public protocol SystemLockBackend: AnyObject {
     func lockSession() throws
 }
 
-/// 应用锁遮罩（全屏防窥）。
+/// 应用锁遮罩（全屏防窥）。UI 相关，必须在主线程使用。
+@MainActor
 public protocol AppLockPresenter: AnyObject {
     func show()
     func hide()
