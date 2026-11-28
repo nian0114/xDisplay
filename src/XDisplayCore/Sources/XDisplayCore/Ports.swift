@@ -1,4 +1,5 @@
 import Foundation
+import XDisplayProtocol
 
 // 系统能力端口。Core 只依赖这些协议，具体实现在 macOS 应用层，测试中使用假实现。
 
@@ -37,12 +38,31 @@ public struct PersistedState: Codable, Equatable, Sendable {
     public var scenes: [SceneDefinition]
     public var virtuals: [VirtualDisplayConfig]
     public var awakeMode: AwakeMode
+    public var proximity: ProximitySettings
+    public var devices: [PairedDevice]
+    public var macID: String
 
-    public init(settings: AppSettings, scenes: [SceneDefinition], virtuals: [VirtualDisplayConfig], awakeMode: AwakeMode) {
+    public init(settings: AppSettings, scenes: [SceneDefinition], virtuals: [VirtualDisplayConfig], awakeMode: AwakeMode,
+                proximity: ProximitySettings = ProximitySettings(), devices: [PairedDevice] = [], macID: String = "") {
         self.settings = settings
         self.scenes = scenes
         self.virtuals = virtuals
         self.awakeMode = awakeMode
+        self.proximity = proximity
+        self.devices = devices
+        self.macID = macID
+    }
+
+    // 兼容第一阶段写下的状态文件：新增字段缺失时使用默认值。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        settings = try c.decode(AppSettings.self, forKey: .settings)
+        scenes = try c.decode([SceneDefinition].self, forKey: .scenes)
+        virtuals = try c.decode([VirtualDisplayConfig].self, forKey: .virtuals)
+        awakeMode = try c.decode(AwakeMode.self, forKey: .awakeMode)
+        proximity = try c.decodeIfPresent(ProximitySettings.self, forKey: .proximity) ?? ProximitySettings()
+        devices = try c.decodeIfPresent([PairedDevice].self, forKey: .devices) ?? []
+        macID = try c.decodeIfPresent(String.self, forKey: .macID) ?? ""
     }
 }
 

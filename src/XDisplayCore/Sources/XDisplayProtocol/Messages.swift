@@ -44,7 +44,7 @@ public struct PairOK: Codable, Equatable, Sendable {
     public init(mac: MacInfo, confirm: String) { self.mac = mac; self.confirm = confirm }
 }
 
-public struct PairError: Codable, Equatable, Sendable {
+public struct PairError: Codable, Equatable, Sendable, Error {
     public var t = "pair.err"
     /// not_pairing / bad_proof / expired / locked / bad_request
     public var code: String

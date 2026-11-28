@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import XDisplayProtocol
 
 public struct SceneRun: Equatable, Sendable {
     public var id: String
@@ -39,6 +40,12 @@ public final class XDisplayController {
     public private(set) var sceneRun: SceneRun?
     public private(set) var logs: [LogEntry] = []
     public private(set) var toasts: [Toast] = []
+    public private(set) var proximity = ProximitySettings()
+    public private(set) var devices: [PairedDevice] = []
+    /// 本机标识，首次启动时生成并持久化；用于配对与蓝牙广播中识别「我的 Mac」。
+    public private(set) var macID: String = ""
+    /// 展示给用户与设备的 Mac 名称，由应用层设置。
+    public var macName: String = ProcessInfo.processInfo.hostName
 
     // MARK: 配置
     /// 场景相邻动作之间的间隔，用于界面展示执行进度；测试中设为 0。
@@ -60,6 +67,8 @@ public final class XDisplayController {
     @ObservationIgnored private var releaseTimer: Cancellable?
     @ObservationIgnored private var appLockTick: Cancellable?
     @ObservationIgnored private let maxLogs = 500
+    /// 近场离座联动有独立的「是否锁屏」开关，执行期间不应再触发「断屏后自动锁屏」通用策略。
+    @ObservationIgnored private var bypassAutoLock = false
 
     public init(displayBackend: DisplayBackend,
                 virtualBackend: VirtualDisplayBackend,
@@ -97,6 +106,9 @@ public final class XDisplayController {
     public func start() {
         if let saved = store?.load() {
             settings = saved.settings
+            proximity = saved.proximity
+            devices = saved.devices
+            macID = saved.macID
             awake.mode = saved.awakeMode
             // 内置场景以代码为准，仅合并用户可改的快捷键与锁屏方式；自定义场景原样恢复。
             var restored = SceneDefinition.builtins
@@ -114,6 +126,10 @@ public final class XDisplayController {
                     log(.sys, "恢复虚拟屏「\(virtuals[i].name)」失败：\(error.localizedDescription)")
                 }
             }
+        }
+        if macID.isEmpty {
+            macID = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+            persist()
         }
         refreshDisplays()
         log(.sys, "xDisplay 已启动 · 检测到 \(displays.count) 台物理显示器")
@@ -249,7 +265,7 @@ public final class XDisplayController {
                     log(.sys, "合盖保护校验：防休眠未激活（自动联动已关闭），仅提示")
                 }
             }
-            if !wasAllOff, settings.autoLock, [.mac, .watch, .phone].contains(source) {
+            if !wasAllOff, settings.autoLock, !bypassAutoLock, [.mac, .watch, .phone].contains(source) {
                 lock(source: source)
             }
         } else if awake.on && awake.auto && settings.releaseDelay > 0 {
@@ -553,7 +569,9 @@ public final class XDisplayController {
 
     /// 传感设备离座并通过防抖后：断开全部外接屏，按需锁屏。
     public func performAwayAction(source: EventSource, lock shouldLock: Bool) {
+        bypassAutoLock = true
         setAllExternal(false, source: source)
+        bypassAutoLock = false
         if shouldLock { lock(source: source) }
     }
 
@@ -566,6 +584,40 @@ public final class XDisplayController {
     // MARK: - 持久化
 
     private func persist() {
-        store?.save(PersistedState(settings: settings, scenes: scenes, virtuals: virtuals, awakeMode: awake.mode))
+        store?.save(PersistedState(settings: settings, scenes: scenes, virtuals: virtuals, awakeMode: awake.mode,
+                                   proximity: proximity, devices: devices, macID: macID))
+    }
+
+    // MARK: - 近场设置与已配对设备
+
+    public var macInfo: MacInfo { MacInfo(id: macID, name: macName) }
+
+    public func updateProximity(_ mutate: (inout ProximitySettings) -> Void) {
+        var p = proximity
+        mutate(&p)
+        p.threshold = min(-30, max(-100, p.threshold))
+        p.debounce = min(60, max(1, p.debounce))
+        guard p != proximity else { return }
+        proximity = p
+        persist()
+    }
+
+    /// 新增或覆盖（重新配对）一台设备。
+    public func addDevice(_ device: PairedDevice) {
+        if let i = devices.firstIndex(where: { $0.id == device.id }) { devices[i] = device } else { devices.append(device) }
+        log(.sys, "已配对设备：\(device.name)（\(device.kind == .watch ? "手表" : "手机")）")
+        persist()
+    }
+
+    public func removeDevice(id: String) {
+        guard let d = devices.first(where: { $0.id == id }) else { return }
+        devices.removeAll { $0.id == id }
+        log(.sys, "已解除配对：\(d.name)")
+        persist()
+    }
+
+    public func touchDevice(id: String, at date: Date = Date()) {
+        guard let i = devices.firstIndex(where: { $0.id == id }) else { return }
+        devices[i].lastSeen = date
     }
 }
