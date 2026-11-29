@@ -217,7 +217,7 @@ public final class RemoteHub: TransportDelegate {
 
         case .displaySet(let id, let on):
             guard let d = controller.displays.first(where: { $0.id == id }) else { return .fail("not_found", "显示器不存在") }
-            if d.isBuiltin { return .fail("blocked", "内置显示器受合盖保护策略管理") }
+            if d.isBuiltin && !on { return .fail("blocked", "内置显示器受合盖保护策略管理，无法远程断开") }
             controller.setDisplay(id: id, on: on, source: src)
             return controller.displays.first { $0.id == id }?.online == on ? .success : .fail("blocked", "操作未生效，详见 Mac 日志")
 

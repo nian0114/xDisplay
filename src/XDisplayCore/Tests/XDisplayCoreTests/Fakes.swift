@@ -4,14 +4,20 @@ import Foundation
 final class FakeDisplayBackend: DisplayBackend {
     var active: [PhysicalDisplay]
     var failOn: Set<String> = []
+    /// 模拟「重启 / 被拔出」后不可再恢复的屏幕。
+    var unrestorable: Set<String> = []
+    /// 每次真正连接 / 断开前触发，用于检查调用顺序。
+    var onSetEnabled: ((PhysicalDisplay, Bool) -> Void)?
     private(set) var calls: [(String, Bool)] = []
 
     init(_ displays: [PhysicalDisplay]) { active = displays }
 
     func enumerate() -> [PhysicalDisplay] { active }
+    func canRestore(_ display: PhysicalDisplay) -> Bool { !unrestorable.contains(display.id) }
 
     func setEnabled(_ display: PhysicalDisplay, _ enabled: Bool) throws {
         if failOn.contains(display.id) { throw DisplayError.failed("boom") }
+        onSetEnabled?(display, enabled)
         calls.append((display.id, enabled))
         if enabled {
             if !active.contains(where: { $0.id == display.id }) { active.append(display) }

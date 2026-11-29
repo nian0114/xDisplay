@@ -26,6 +26,14 @@ final class CGDisplayBackend: DisplayBackend {
         return ids.prefix(Int(count)).filter { !excluded.contains($0) }.map(Self.describe)
     }
 
+    /// 被断开的屏幕在系统里仍保留着型号等信息但处于离线状态；
+    /// 重启或重新登录后它要么已重新上线（无需恢复），要么这个编号已不再对应任何屏幕（厂商号为 unknown）。
+    func canRestore(_ display: PhysicalDisplay) -> Bool {
+        let id = display.cgID
+        guard CGDisplayIsOnline(id) == 0 else { return false }
+        return CGDisplayVendorNumber(id) != 0xFFFF_FFFF
+    }
+
     func setEnabled(_ display: PhysicalDisplay, _ enabled: Bool) throws {
         guard let fn = Self.configureEnabled else {
             throw DisplayError.unsupported("系统未提供 CGSConfigureDisplayEnabled")

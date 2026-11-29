@@ -61,8 +61,11 @@ private struct PhysicalDisplayRow: View {
                     get: { display.online },
                     set: { controller.setDisplay(id: display.id, on: $0) }
                 ))
-                .disabled(display.isBuiltin)
-                .help(display.isBuiltin ? "内置屏受合盖保护策略管理" : (display.online ? "断开信号" : "恢复信号"))
+                // 内建屏不能在这里手动断开（受合盖保护策略管理，只能在场景里设置）；但断开之后必须能在这里连接回来。
+                .disabled(display.isBuiltin && display.online)
+                .help(display.isBuiltin
+                      ? (display.online ? "内置屏受合盖保护策略管理，断开请在场景里设置" : "连接内建屏幕")
+                      : (display.online ? "断开信号" : "恢复信号"))
             }
         }
     }

@@ -53,3 +53,6 @@ schemes:
     test:
       targets:
         - XDisplayMacTests
+      # 测试宿主是完整的应用：用独立的状态目录，绝不读写真实数据，也就不必结束正在运行的实例
+      environmentVariables:
+        XDISPLAY_STATE_DIR: /tmp/xdisplay-test-state

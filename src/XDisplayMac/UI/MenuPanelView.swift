@@ -66,6 +66,18 @@ struct MenuPanelView: View {
             if controller.externals.isEmpty {
                 Text("未检测到外接显示器").font(.system(size: 11)).foregroundStyle(Theme.txt2).padding(.horizontal, 6).padding(.vertical, 4)
             }
+            // 内建屏被场景断开后，在这里也能直接连接回来
+            ForEach(controller.displays.filter { $0.isBuiltin && !$0.online }) { d in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(d.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                        Text("内建屏幕已断开").font(.system(size: 10.5)).foregroundStyle(Theme.orange)
+                    }
+                    Spacer(minLength: 0)
+                    Button("连接") { controller.setDisplay(id: d.id, on: true) }.buttonStyle(.xPrimarySmall)
+                }
+                .padding(.horizontal, 6).padding(.vertical, 5)
+            }
             HStack(spacing: 5) {
                 chip("全部断开") { controller.setAllExternal(false) }
                 chip("全部恢复") { controller.setAllExternal(true) }

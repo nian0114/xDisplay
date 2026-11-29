@@ -6,6 +6,9 @@ import XDisplayProtocol
 public protocol DisplayBackend: AnyObject {
     /// 返回当前处于活动状态的物理显示器（不含虚拟屏）。
     func enumerate() -> [PhysicalDisplay]
+    /// 之前被断开的显示器现在是否仍可被重新连接。
+    /// 重启 / 重新登录后系统会自行恢复，被拔掉的屏幕也无法再连接，这两种情况都应返回 false。
+    func canRestore(_ display: PhysicalDisplay) -> Bool
     /// 启用或断开某个显示器的信号输出。
     func setEnabled(_ display: PhysicalDisplay, _ enabled: Bool) throws
 }
@@ -43,12 +46,15 @@ public struct PersistedState: Codable, Equatable, Sendable {
     public var macID: String
     /// 场景存储格式。1：内置场景以代码为准（早期版本）；2：保存的场景列表就是全部，内置场景也可被编辑、删除。
     public var scenesVersion: Int
+    /// 被 xDisplay 断开、尚未恢复的显示器。
+    /// 断开只在当前登录会话有效，应用退出甚至崩溃后屏幕仍然是黑的，重启后必须还能找到并恢复它们。
+    public var disabledDisplays: [PhysicalDisplay]
 
     public static let currentScenesVersion = 2
 
     public init(settings: AppSettings, scenes: [SceneDefinition], virtuals: [VirtualDisplayConfig], awakeMode: AwakeMode,
                 proximity: ProximitySettings = ProximitySettings(), devices: [PairedDevice] = [], macID: String = "",
-                scenesVersion: Int = PersistedState.currentScenesVersion) {
+                scenesVersion: Int = PersistedState.currentScenesVersion, disabledDisplays: [PhysicalDisplay] = []) {
         self.settings = settings
         self.scenes = scenes
         self.virtuals = virtuals
@@ -57,6 +63,7 @@ public struct PersistedState: Codable, Equatable, Sendable {
         self.devices = devices
         self.macID = macID
         self.scenesVersion = scenesVersion
+        self.disabledDisplays = disabledDisplays
     }
 
     // 兼容第一阶段写下的状态文件：新增字段缺失时使用默认值。
@@ -70,6 +77,7 @@ public struct PersistedState: Codable, Equatable, Sendable {
         devices = try c.decodeIfPresent([PairedDevice].self, forKey: .devices) ?? []
         macID = try c.decodeIfPresent(String.self, forKey: .macID) ?? ""
         scenesVersion = try c.decodeIfPresent(Int.self, forKey: .scenesVersion) ?? 1
+        disabledDisplays = try c.decodeIfPresent([PhysicalDisplay].self, forKey: .disabledDisplays) ?? []
     }
 }
 

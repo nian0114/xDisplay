@@ -7,7 +7,7 @@
 #   core      Swift 核心库（协议 + 核心逻辑）单元测试
 #   mac       构建 macOS 应用          → dist/macos/xDisplay.app
 #   android   构建 Android 应用        → dist/android/xDisplay-<debug|release>.apk
-#   test      运行全部测试（core、mac、android 的 JVM 测试）
+#   test      运行全部测试（core、mac、android 的 JVM 测试）；不会影响正在运行的 xDisplay
 #   all       构建 mac + android
 #   clean     清理构建产物（build/、.build/、dist/、Gradle 缓存目录除外）
 #
@@ -120,8 +120,8 @@ do_mac() {
 do_mac_test() {
   prepare_mac
   mac_generate
-  # 测试宿主是应用本身，先结束正在运行的实例，避免占用端口 / 状态文件
-  pkill -x xDisplay 2>/dev/null || true
+  # 测试宿主使用独立状态目录（见 project.yml），不会碰正在运行的实例及其数据，也不需要结束它
+  rm -rf /tmp/xdisplay-test-state
   run mac-test bash -c "cd '$SRC' && xcodebuild -project XDisplay.xcodeproj -scheme XDisplayMac -configuration Debug -derivedDataPath build test"
 }
 

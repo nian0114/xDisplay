@@ -62,7 +62,11 @@ public final class XDisplayController {
     @ObservationIgnored private let store: StateStore?
     @ObservationIgnored private let scheduler: Scheduler
 
-    @ObservationIgnored private var intentionallyOff: Set<String> = []
+    /// 被 xDisplay 断开的屏幕 ID。变化时立即保存，这样应用重启甚至崩溃后仍能找回它们。
+    @ObservationIgnored private var intentionallyOff: Set<String> = [] {
+        didSet { if !isLoading, intentionallyOff != oldValue { persist() } }
+    }
+    @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var awakeTick: Cancellable?
     @ObservationIgnored private var releaseTimer: Cancellable?
     @ObservationIgnored private var appLockTick: Cancellable?
@@ -105,6 +109,9 @@ public final class XDisplayController {
     /// 启动：读取持久化状态、枚举显示器、恢复已启用的虚拟屏。
     public func start() {
         var needsSave = false
+        var savedOffIDs: Set<String> = []
+        isLoading = true
+        defer { isLoading = false }
         if let saved = store?.load() {
             settings = saved.settings
             proximity = saved.proximity
@@ -127,6 +134,8 @@ public final class XDisplayController {
                 needsSave = true   // 等全部状态载入后再保存，升级到新格式
             }
             virtuals = saved.virtuals
+            savedOffIDs = Set(saved.disabledDisplays.map(\.id))
+            restorePersistedDisabledDisplays(saved.disabledDisplays)
             for i in virtuals.indices where virtuals[i].enabled {
                 do { try virtualBackend.mount(virtuals[i]) } catch {
                     virtuals[i].enabled = false
@@ -138,8 +147,9 @@ public final class XDisplayController {
             macID = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
             needsSave = true
         }
-        if needsSave { persist() }
         refreshDisplays()
+        // 启动期间丢弃了过期记录、或系统已自行恢复了某块屏：同步保存，避免下次启动重复处理
+        if needsSave || savedOffIDs != intentionallyOff { persist() }
         log(.sys, "xDisplay 已启动 · 检测到 \(displays.count) 台物理显示器")
     }
 
@@ -148,9 +158,48 @@ public final class XDisplayController {
         awakeTick?.cancel()
         releaseTimer?.cancel()
         appLockTick?.cancel()
+        // 先恢复被断开的屏幕，再卸载虚拟屏：虚拟屏可能是此刻唯一的画面输出。
+        // 退出后断开状态仍会保留在系统里，不恢复的话屏幕会一直黑着，而用来恢复它们的应用已经不在了。
+        restoreDisabledDisplays()
         power.release()
         for v in virtuals where v.enabled { virtualBackend.unmount(id: v.id) }
         appLockPresenter.hide()
+    }
+
+    /// 重新连接全部被 xDisplay 断开的屏幕（内建屏优先）。返回失败的数量。
+    @discardableResult
+    func restoreDisabledDisplays() -> Int {
+        let off = displays.filter { !$0.online && intentionallyOff.contains($0.id) }
+        var failed = 0
+        for d in off.sorted(by: { $0.isBuiltin && !$1.isBuiltin }) {
+            do {
+                try displayBackend.setEnabled(d, true)
+                if let i = displays.firstIndex(where: { $0.id == d.id }) { displays[i].online = true }
+                intentionallyOff.remove(d.id)
+                log(.sys, "已恢复：\(d.name)")
+            } catch {
+                failed += 1
+                log(.sys, "恢复失败：\(d.name) — \(error.localizedDescription)")
+            }
+        }
+        return failed
+    }
+
+    /// 启动时把上次遗留的「被断开的屏幕」放回列表，使它们可以被看到、被重新连接。
+    private func restorePersistedDisabledDisplays(_ saved: [PhysicalDisplay]) {
+        var kept: [PhysicalDisplay] = []
+        for var d in saved {
+            guard displayBackend.canRestore(d) else {
+                log(.sys, "上次断开的屏幕「\(d.name)」已不可恢复（系统已自行恢复或已被拔出），已忽略")
+                continue
+            }
+            d.online = false
+            kept.append(d)
+        }
+        guard !kept.isEmpty else { return }
+        displays = kept
+        intentionallyOff = Set(kept.map(\.id))
+        log(.sys, "检测到上次被断开、尚未恢复的屏幕：\(kept.map(\.name).joined(separator: "、"))")
     }
 
     // MARK: - 日志 / 提示
@@ -238,8 +287,9 @@ public final class XDisplayController {
         guard let idx = displays.firstIndex(where: { $0.id == id }) else { return }
         let d = displays[idx]
         guard d.online != on else { return }
-        if d.isBuiltin && !allowBuiltin {
-            toast("内置显示器受合盖保护策略管理，无法手动断开", .warn)
+        // 断开内建屏只能在场景里明确选择；连接（恢复）则始终允许，否则断开后就没有手动恢复的入口了。
+        if d.isBuiltin && !on && !allowBuiltin {
+            toast("内置显示器受合盖保护策略管理，无法手动断开（可在场景里设置）", .warn)
             return
         }
         let wasAllOff = externalOnlineCount == 0
@@ -716,7 +766,8 @@ public final class XDisplayController {
 
     private func persist() {
         store?.save(PersistedState(settings: settings, scenes: scenes, virtuals: virtuals, awakeMode: awake.mode,
-                                   proximity: proximity, devices: devices, macID: macID))
+                                   proximity: proximity, devices: devices, macID: macID,
+                                   disabledDisplays: displays.filter { !$0.online && intentionallyOff.contains($0.id) }))
     }
 
     // MARK: - 近场设置与已配对设备

@@ -45,7 +45,7 @@ public struct AwakeState: Equatable, Sendable {
 }
 
 /// 物理显示器。`id` 为跨重连稳定的标识（厂商-型号-序列号），`cgID` 为当前 CGDirectDisplayID。
-public struct PhysicalDisplay: Identifiable, Equatable, Sendable {
+public struct PhysicalDisplay: Identifiable, Equatable, Sendable, Codable {
     public var id: String
     public var cgID: UInt32
     public var name: String

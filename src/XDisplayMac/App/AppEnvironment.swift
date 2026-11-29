@@ -20,11 +20,13 @@ final class AppEnvironment {
     private let virtualBackend = CGVirtualDisplayBackend()
     private var lan: LANServer?
     private var ble: BLEPeripheralTransport?
+    private var signalSources: [DispatchSourceSignal] = []
 
     private init() {
-        let storeURL = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("xDisplay/state.json")
+        // XDISPLAY_STATE_DIR：让临时实例（测试、联调）使用独立的状态目录，不动真实数据。
+        let base = ProcessInfo.processInfo.environment["XDISPLAY_STATE_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("xDisplay")
+        let storeURL = base.appendingPathComponent("state.json")
         controller = XDisplayController(
             displayBackend: displayBackend,
             virtualBackend: virtualBackend,
@@ -57,6 +59,23 @@ final class AppEnvironment {
         applyActivationPolicy(controller.settings)
         observeSystem()
         startRemote()
+        installTerminationHandlers()
+    }
+
+    /// 被 `kill` / `pkill`、终端关闭、系统关机终止时同样先恢复被断开的屏幕。
+    /// 默认情况下这些信号会直接结束进程，不会走 applicationWillTerminate，屏幕就会一直黑着。
+    /// （SIGKILL 与崩溃无法拦截，由「断开记录已持久化」兜底：重新启动后可在界面里恢复。）
+    private func installTerminationHandlers() {
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signal(sig, SIG_IGN)
+            let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            src.setEventHandler { [weak self] in
+                MainActor.assumeIsolated { self?.shutdown() }
+                exit(0)
+            }
+            src.resume()
+            signalSources.append(src)
+        }
     }
 
     func shutdown() {
