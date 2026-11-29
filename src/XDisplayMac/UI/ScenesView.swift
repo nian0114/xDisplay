@@ -5,6 +5,7 @@ struct ScenesView: View {
     @Environment(XDisplayController.self) private var controller
     @State private var recorder = ShortcutRecorder()
     @State private var showNewScene = false
+    @State private var editing: SceneDefinition?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -22,16 +23,27 @@ struct ScenesView: View {
             }
 
             SectionTitle("场景列表（\(controller.scenes.count)）") {
+                if !controller.missingDefaultScenes.isEmpty {
+                    Button("恢复默认场景") { controller.restoreDefaultScenes() }
+                        .buttonStyle(.xSmall).disabled(controller.sceneRun != nil)
+                        .help("找回已删除的：" + controller.missingDefaultScenes.map(\.name).joined(separator: "、"))
+                }
                 Button { showNewScene = true } label: { Label("新建场景", systemImage: "plus") }
                     .buttonStyle(.xPrimarySmall)
             }
 
+            if controller.scenes.isEmpty {
+                Card { Text("还没有场景，点击右上角新建，或「恢复默认场景」").font(.system(size: 12)).foregroundStyle(Theme.txt2).frame(maxWidth: .infinity) }
+            }
             VStack(spacing: 8) {
-                ForEach(controller.scenes) { SceneCard(scene: $0, recorder: recorder) }
+                ForEach(controller.scenes) { sc in
+                    SceneCard(scene: sc, recorder: recorder, onEdit: { editing = sc })
+                }
             }
             NoticeBar(icon: "info.circle", text: "支持键盘直触：按 \(KeyCombo.awayDefault.display) 触发「AI 离座挂机」，按 \(KeyCombo.backDefault.display) 触发「办公恢复模式」。")
         }
         .sheet(isPresented: $showNewScene) { NewSceneSheet() }
+        .sheet(item: $editing) { NewSceneSheet(editing: $0) }
         .onDisappear { recorder.stop() }
     }
 }
@@ -40,6 +52,8 @@ private struct SceneCard: View {
     @Environment(XDisplayController.self) private var controller
     let scene: SceneDefinition
     let recorder: ShortcutRecorder
+    let onEdit: () -> Void
+    @State private var confirmDelete = false
 
     private var run: SceneRun? { controller.sceneRun?.id == scene.id ? controller.sceneRun : nil }
     private var recording: Bool { recorder.target == scene.id }
@@ -68,10 +82,8 @@ private struct SceneCard: View {
                         if run != nil { Text("执行中…") } else { Label("执行", systemImage: "play.fill").labelStyle(.titleAndIcon) }
                     }
                     .buttonStyle(.xPrimarySmall).disabled(controller.sceneRun != nil)
-                    if scene.custom {
-                        Button("删除") { controller.deleteCustomScene(id: scene.id) }
-                            .buttonStyle(.xDangerSmall).disabled(controller.sceneRun != nil)
-                    }
+                    Button("编辑", action: onEdit).buttonStyle(.xSmall).disabled(controller.sceneRun != nil)
+                    Button("删除") { confirmDelete = true }.buttonStyle(.xDangerSmall).disabled(controller.sceneRun != nil)
                 }
 
                 FlowSteps(labels: scene.actions.map { controller.label(for: $0) }, run: run)
@@ -100,6 +112,11 @@ private struct SceneCard: View {
                     }
                 }
             }
+        }
+        .confirmationDialog("删除场景「\(scene.name)」？", isPresented: $confirmDelete) {
+            Button("删除", role: .destructive) { controller.deleteScene(id: scene.id) }
+        } message: {
+            Text(scene.custom ? "此操作无法撤销。" : "这是默认场景，删除后可以在场景列表右上角点「恢复默认场景」找回。")
         }
     }
 
@@ -212,18 +229,39 @@ struct NewSceneSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var recorder = ShortcutRecorder()
 
-    @State private var name = ""
-    @State private var icon: SceneIcon = .sliders
+    private let editingID: String?
+    @State private var name: String
+    @State private var icon: SceneIcon
     @State private var order: [SceneActionKey]
     @State private var selected: Set<SceneActionKey>
     /// 「自定义屏幕」动作各自勾选的目标屏幕。
-    @State private var targets: [SceneActionKey: Set<String>] = [:]
+    @State private var targets: [SceneActionKey: Set<String>]
     @State private var shortcut: KeyCombo?
 
-    /// `preselect` 是默认勾选的动作；也用于界面快照。
+    private var isEditing: Bool { editingID != nil }
+
+    /// 新建场景。`preselect` 是默认勾选的动作，也用于界面快照。
     init(preselect: [SceneActionKey] = [.awakeOn, .extOff, .lockApp]) {
+        editingID = nil
+        _name = State(initialValue: "")
+        _icon = State(initialValue: .sliders)
         _selected = State(initialValue: Set(preselect))
         _order = State(initialValue: preselect + SceneActionKey.userSelectable.filter { !preselect.contains($0) })
+        _targets = State(initialValue: [:])
+        _shortcut = State(initialValue: nil)
+    }
+
+    /// 编辑已有场景（默认场景与自定义场景相同）：已有步骤按原顺序排在最前，其余动作排在后面供追加。
+    init(editing scene: SceneDefinition) {
+        editingID = scene.id
+        let keys = scene.actions.map(\.key)
+        _name = State(initialValue: scene.name)
+        _icon = State(initialValue: scene.icon)
+        _selected = State(initialValue: Set(keys))
+        _order = State(initialValue: keys + SceneActionKey.userSelectable.filter { !keys.contains($0) })
+        _targets = State(initialValue: Dictionary(scene.actions.filter { $0.key.needsTargets }.map { ($0.key, Set($0.targets)) },
+                                                  uniquingKeysWith: { a, _ in a }))
+        _shortcut = State(initialValue: scene.shortcut)
     }
 
     /// 按当前顺序组装的步骤；目标按「屏幕列表」的顺序排列，保证结果稳定。
@@ -243,7 +281,7 @@ struct NewSceneSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("新建自定义场景").font(.system(size: 15, weight: .bold)).padding(.bottom, 14)
+            Text(isEditing ? "编辑场景" : "新建自定义场景").font(.system(size: 15, weight: .bold)).padding(.bottom, 14)
             HStack(alignment: .top, spacing: 10) {
                 label("场景名称") { TextField("例如：纯推理挂机、会议防窥", text: $name).textFieldStyle(.roundedBorder) }
                     .frame(maxWidth: .infinity)
@@ -267,7 +305,7 @@ struct NewSceneSheet: View {
                 NoticeBar(icon: "info.circle", text: chosen.isEmpty ? "尚未选择原子动作"
                           : chosen.enumerated().map { "\($0 + 1). \(controller.label(for: $1))" }.joined(separator: "  →  "))
             }
-            label("初始快捷键（可选，创建后也可在列表中随时录制）") {
+            label(isEditing ? "快捷键" : "初始快捷键（可选，创建后也可在列表中随时录制）") {
                 HStack(spacing: 8) {
                     KeyCap(text: recorder.target != nil ? "按下组合键…" : (shortcut?.display ?? "未设置"), recording: recorder.target != nil)
                     Button(recorder.target != nil ? "取消" : "录制组合键") { toggleRecord() }.buttonStyle(.xSmall)
@@ -277,9 +315,14 @@ struct NewSceneSheet: View {
             HStack {
                 Spacer()
                 Button("取消") { recorder.stop(); dismiss() }.buttonStyle(.x).keyboardShortcut(.cancelAction)
-                Button("创建场景") {
+                Button(isEditing ? "保存" : "创建场景") {
                     recorder.stop()
-                    if controller.createCustomScene(name: name, icon: icon, actions: chosen, shortcut: shortcut) != nil { dismiss() }
+                    if let id = editingID {
+                        if controller.updateScene(id: id, name: name, icon: icon, actions: chosen, shortcut: shortcut) { dismiss() }
+                        else { controller.toast("无法保存：场景正在执行，或快捷键已被其他场景使用", .warn) }
+                    } else if controller.createCustomScene(name: name, icon: icon, actions: chosen, shortcut: shortcut) != nil {
+                        dismiss()
+                    }
                 }
                 .buttonStyle(.xPrimary).keyboardShortcut(.defaultAction).disabled(!valid)
             }
@@ -308,6 +351,16 @@ struct NewSceneSheet: View {
                     .buttonStyle(.xSmall).disabled(idx == order.count - 1).help("下移")
             }
             if on && key.needsTargets { screenPicker(for: key) }
+            if on && key == .lockDefault {
+                Text("按本场景的锁屏方式锁屏（可在场景卡片右侧设置），未指定时跟随「系统偏好」里的默认方式。")
+                    .font(.system(size: 10.5)).foregroundStyle(Theme.txt3).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 26)
+            }
+            if on && key == .awakeReleaseAuto {
+                Text("按「系统偏好」里的延迟时间释放防休眠，一般放在恢复外接屏之后。")
+                    .font(.system(size: 10.5)).foregroundStyle(Theme.txt3).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 26)
+            }
             if on && key == .builtinOff {
                 Text("安全保护：至少会保留一块可用屏幕；若外接屏被拔出，内建屏会自动恢复。合盖状态下没有内建屏，此步骤会被跳过。")
                     .font(.system(size: 10.5)).foregroundStyle(Theme.txt3).fixedSize(horizontal: false, vertical: true)
@@ -355,7 +408,7 @@ struct NewSceneSheet: View {
             guard combo.isValidGlobalShortcut else {
                 controller.toast("快捷键需包含 ⌃、⌥ 或 ⌘ 之一", .warn); return false
             }
-            if let other = controller.sceneUsing(shortcut: combo) {
+            if let other = controller.sceneUsing(shortcut: combo, excluding: editingID) {
                 controller.toast("\(combo.display) 已被「\(other.name)」使用", .warn); return false
             }
             shortcut = combo

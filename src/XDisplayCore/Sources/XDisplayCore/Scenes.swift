@@ -17,9 +17,9 @@ public enum SceneActionKey: String, Codable, CaseIterable, Sendable {
     /// 自定义屏幕：由用户在场景里勾选具体的物理屏 / 虚拟屏（见 `SceneAction.targets`）。
     case customOff = "custom-off"
     case customOn = "custom-on"
-    /// 仅用于内置场景：按场景的 lockOverride 或系统偏好锁屏。
+    /// 按场景自己的锁屏方式（`lockOverride`）锁屏，未指定时跟随系统偏好。
     case lockDefault = "lock-default"
-    /// 仅用于内置场景：若防休眠由联动自动激活，则按偏好延迟释放。
+    /// 按「系统偏好」里的延迟时间释放防休眠（用于恢复场景）。
     case awakeReleaseAuto = "awake-release-auto"
 
     public var label: String {
@@ -45,7 +45,7 @@ public enum SceneActionKey: String, Codable, CaseIterable, Sendable {
     /// 自定义场景编辑器中可选的动作。
     public static var userSelectable: [SceneActionKey] {
         [.awakeOn, .awakeOff, .vscreenOn, .vscreenOff, .extOff, .extOn,
-         .builtinOff, .builtinOn, .customOff, .customOn, .lockApp, .lockSys, .unlockApp]
+         .builtinOff, .builtinOn, .customOff, .customOn, .lockApp, .lockSys, .unlockApp, .lockDefault, .awakeReleaseAuto]
     }
 
     /// 需要用户指定目标屏幕的动作。

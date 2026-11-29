@@ -41,9 +41,14 @@ public struct PersistedState: Codable, Equatable, Sendable {
     public var proximity: ProximitySettings
     public var devices: [PairedDevice]
     public var macID: String
+    /// 场景存储格式。1：内置场景以代码为准（早期版本）；2：保存的场景列表就是全部，内置场景也可被编辑、删除。
+    public var scenesVersion: Int
+
+    public static let currentScenesVersion = 2
 
     public init(settings: AppSettings, scenes: [SceneDefinition], virtuals: [VirtualDisplayConfig], awakeMode: AwakeMode,
-                proximity: ProximitySettings = ProximitySettings(), devices: [PairedDevice] = [], macID: String = "") {
+                proximity: ProximitySettings = ProximitySettings(), devices: [PairedDevice] = [], macID: String = "",
+                scenesVersion: Int = PersistedState.currentScenesVersion) {
         self.settings = settings
         self.scenes = scenes
         self.virtuals = virtuals
@@ -51,6 +56,7 @@ public struct PersistedState: Codable, Equatable, Sendable {
         self.proximity = proximity
         self.devices = devices
         self.macID = macID
+        self.scenesVersion = scenesVersion
     }
 
     // 兼容第一阶段写下的状态文件：新增字段缺失时使用默认值。
@@ -63,6 +69,7 @@ public struct PersistedState: Codable, Equatable, Sendable {
         proximity = try c.decodeIfPresent(ProximitySettings.self, forKey: .proximity) ?? ProximitySettings()
         devices = try c.decodeIfPresent([PairedDevice].self, forKey: .devices) ?? []
         macID = try c.decodeIfPresent(String.self, forKey: .macID) ?? ""
+        scenesVersion = try c.decodeIfPresent(Int.self, forKey: .scenesVersion) ?? 1
     }
 }
 

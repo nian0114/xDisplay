@@ -47,6 +47,7 @@ enum DebugSnapshot {
         }
         render("sheet-new-scene", NewSceneSheet())
         render("sheet-new-scene-screens", NewSceneSheet(preselect: [.builtinOff, .customOff, .customOn]))
+        if let away = controller.scene(id: SceneDefinition.awayID) { render("sheet-edit-default-scene", NewSceneSheet(editing: away)) }
         render("sheet-new-virtual", NewVirtualDisplaySheet())
     }
 }

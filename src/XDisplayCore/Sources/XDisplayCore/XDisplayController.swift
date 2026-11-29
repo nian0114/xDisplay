@@ -104,21 +104,28 @@ public final class XDisplayController {
 
     /// 启动：读取持久化状态、枚举显示器、恢复已启用的虚拟屏。
     public func start() {
+        var needsSave = false
         if let saved = store?.load() {
             settings = saved.settings
             proximity = saved.proximity
             devices = saved.devices
             macID = saved.macID
             awake.mode = saved.awakeMode
-            // 内置场景以代码为准，仅合并用户可改的快捷键与锁屏方式；自定义场景原样恢复。
-            var restored = SceneDefinition.builtins
-            for i in restored.indices {
-                if let s = saved.scenes.first(where: { $0.id == restored[i].id }) {
-                    restored[i].shortcut = s.shortcut
-                    restored[i].lockOverride = s.lockOverride
+            if saved.scenesVersion >= 2 {
+                // 保存的列表就是全部：用户可能编辑或删除了默认场景，不能再把它们补回来。
+                scenes = saved.scenes
+            } else {
+                // 早期版本：内置场景以代码为准，仅合并用户当时可改的快捷键与锁屏方式；自定义场景原样恢复。
+                var restored = SceneDefinition.builtins
+                for i in restored.indices {
+                    if let s = saved.scenes.first(where: { $0.id == restored[i].id }) {
+                        restored[i].shortcut = s.shortcut
+                        restored[i].lockOverride = s.lockOverride
+                    }
                 }
+                scenes = restored + saved.scenes.filter(\.custom)
+                needsSave = true   // 等全部状态载入后再保存，升级到新格式
             }
-            scenes = restored + saved.scenes.filter(\.custom)
             virtuals = saved.virtuals
             for i in virtuals.indices where virtuals[i].enabled {
                 do { try virtualBackend.mount(virtuals[i]) } catch {
@@ -129,8 +136,9 @@ public final class XDisplayController {
         }
         if macID.isEmpty {
             macID = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
-            persist()
+            needsSave = true
         }
+        if needsSave { persist() }
         refreshDisplays()
         log(.sys, "xDisplay 已启动 · 检测到 \(displays.count) 台物理显示器")
     }
@@ -517,13 +525,12 @@ public final class XDisplayController {
 
     public func scene(id: String) -> SceneDefinition? { scenes.first { $0.id == id } }
 
-    @discardableResult
-    public func createCustomScene(name: String, icon: SceneIcon, actions: [SceneAction], shortcut: KeyCombo?) -> SceneDefinition? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// 校验并规整动作：只保留可选动作；自定义屏幕动作必须有目标（去重保序），其余动作不带目标。
+    /// 任一步骤无效则整体返回 nil。
+    private func normalized(_ actions: [SceneAction]) -> [SceneAction]? {
         var valid: [SceneAction] = []
         for var a in actions where SceneActionKey.userSelectable.contains(a.key) {
             if a.key.needsTargets {
-                // 去重并保持顺序；没有目标的自定义屏幕动作没有意义，整个场景视为无效
                 var seen = Set<String>()
                 a.targets = a.targets.filter { seen.insert($0).inserted }
                 guard !a.targets.isEmpty else { return nil }
@@ -532,7 +539,13 @@ public final class XDisplayController {
             }
             valid.append(a)
         }
-        guard !trimmed.isEmpty, !valid.isEmpty else { return nil }
+        return valid.isEmpty ? nil : valid
+    }
+
+    @discardableResult
+    public func createCustomScene(name: String, icon: SceneIcon, actions: [SceneAction], shortcut: KeyCombo?) -> SceneDefinition? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let valid = normalized(actions) else { return nil }
         let scene = SceneDefinition(id: "custom_" + UUID().uuidString.prefix(8).lowercased(), name: trimmed, icon: icon,
                                     shortcut: shortcut, custom: true, actions: valid)
         scenes.append(scene)
@@ -542,11 +555,52 @@ public final class XDisplayController {
         return scene
     }
 
-    public func deleteCustomScene(id: String) {
-        guard sceneRun == nil, let idx = scenes.firstIndex(where: { $0.id == id && $0.custom }) else { return }
+    /// 编辑场景（默认场景与自定义场景一视同仁）。场景正在执行、内容无效或快捷键被其他场景占用时返回 false。
+    @discardableResult
+    public func updateScene(id: String, name: String, icon: SceneIcon, actions: [SceneAction], shortcut: KeyCombo?) -> Bool {
+        guard sceneRun == nil, let i = scenes.firstIndex(where: { $0.id == id }) else { return false }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let valid = normalized(actions) else { return false }
+        if let shortcut, sceneUsing(shortcut: shortcut, excluding: id) != nil { return false }
+        scenes[i].name = trimmed
+        scenes[i].icon = icon
+        scenes[i].actions = valid
+        scenes[i].shortcut = shortcut
+        log(.mac, "编辑场景「\(trimmed)」（\(valid.count) 个原子动作）")
+        persist()
+        onScenesChanged?()
+        return true
+    }
+
+    /// 删除场景（包括默认场景）。场景正在执行时不允许。
+    public func deleteScene(id: String) {
+        guard sceneRun == nil, let idx = scenes.firstIndex(where: { $0.id == id }) else { return }
         let removed = scenes.remove(at: idx)
-        log(.mac, "删除自定义场景「\(removed.name)」")
+        log(.mac, "删除场景「\(removed.name)」")
         toast("已删除场景「\(removed.name)」")
+        persist()
+        onScenesChanged?()
+    }
+
+    /// 已被删除的默认场景。
+    public var missingDefaultScenes: [SceneDefinition] {
+        SceneDefinition.builtins.filter { b in !scenes.contains { $0.id == b.id } }
+    }
+
+    /// 找回被删除的默认场景（已存在的不动，包括你对它们做的修改）。默认场景排在最前，快捷键被占用时恢复为无快捷键。
+    public func restoreDefaultScenes() {
+        let missing = missingDefaultScenes
+        guard sceneRun == nil, !missing.isEmpty else { return }
+        let defaults: [SceneDefinition] = SceneDefinition.builtins.map { b in
+            if let existing = scenes.first(where: { $0.id == b.id }) { return existing }
+            var restored = b
+            if let sc = restored.shortcut, sceneUsing(shortcut: sc) != nil { restored.shortcut = nil }
+            return restored
+        }
+        let defaultIDs = Set(SceneDefinition.builtins.map(\.id))
+        scenes = defaults + scenes.filter { !defaultIDs.contains($0.id) }
+        log(.mac, "已恢复默认场景：\(missing.map(\.name).joined(separator: "、"))")
+        toast("已恢复 \(missing.count) 个默认场景")
         persist()
         onScenesChanged?()
     }

@@ -305,11 +305,9 @@ final class SceneTests: XCTestCase {
         let h = Harness()
         XCTAssertNil(h.controller.createCustomScene(name: "  ", icon: .bolt, actions: [.awakeOn], shortcut: nil))
         XCTAssertNil(h.controller.createCustomScene(name: "x", icon: .bolt, actions: [], shortcut: nil))
-        // 内置专用动作会被过滤
-        XCTAssertNil(h.controller.createCustomScene(name: "x", icon: .bolt, actions: [.lockDefault], shortcut: nil))
         let s = h.controller.createCustomScene(name: " 会议防窥 ", icon: .shield, actions: [.lockApp, .lockDefault, .awakeOn], shortcut: nil)
         XCTAssertEqual(s?.name, "会议防窥")
-        XCTAssertEqual(s?.actions, [.lockApp, .awakeOn])
+        XCTAssertEqual(s?.actions, [.lockApp, .lockDefault, .awakeOn])
         XCTAssertEqual(s?.custom, true)
     }
 
@@ -319,14 +317,8 @@ final class SceneTests: XCTestCase {
         await h.controller.runScene(id: s.id)
         XCTAssertTrue(h.controller.awake.on)
         XCTAssertEqual(h.controller.externalOnlineCount, 0)
-        h.controller.deleteCustomScene(id: s.id)
+        h.controller.deleteScene(id: s.id)
         XCTAssertNil(h.controller.scene(id: s.id))
-    }
-
-    func testBuiltinScenesCannotBeDeleted() {
-        let h = Harness()
-        h.controller.deleteCustomScene(id: SceneDefinition.awayID)
-        XCTAssertNotNil(h.controller.scene(id: SceneDefinition.awayID))
     }
 
     func testShortcutConflictDetection() {
