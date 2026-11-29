@@ -91,6 +91,11 @@ private struct SceneCard: View {
                 HStack(spacing: 8) {
                     Text("全局快捷键").font(.system(size: 11.5)).foregroundStyle(Theme.txt2)
                     KeyCap(text: recording ? "按下组合键…" : (scene.shortcut?.display ?? "未设置"), recording: recording)
+                    if !recording, scene.shortcut != nil, controller.settings.shortcutsOn,
+                       AppEnvironment.shared.shortcuts.failedSceneIDs.contains(scene.id) {
+                        Tag(text: "未生效", tone: .red)
+                            .help("这个组合键已被系统或其他应用占用，请换一个，或关闭占用它的应用")
+                    }
                     Button(recording ? "取消" : "录制") { toggleRecording() }.buttonStyle(.xSmall)
                     if scene.shortcut != nil {
                         Button("清除") { controller.setShortcut(sceneID: scene.id, nil) }.buttonStyle(.xDangerSmall)
@@ -133,7 +138,9 @@ private struct SceneCard: View {
             }
             controller.setShortcut(sceneID: scene.id, combo)
             if AppEnvironment.shared.shortcuts.failedSceneIDs.contains(scene.id) {
-                controller.toast("\(combo.display) 已被系统或其他应用占用", .warn)
+                controller.toast("\(combo.display) 已被系统或其他应用占用，快捷键不会生效", .warn)
+            } else if combo.mayBeBlockedBySystem {
+                controller.toast("提示：部分 macOS 版本不会响应仅用 ⌥ 或 ⌥⇧ 的全局快捷键。按下没反应的话，请改用带 ⌃ 或 ⌘ 的组合", .warn)
             }
             return true
         }

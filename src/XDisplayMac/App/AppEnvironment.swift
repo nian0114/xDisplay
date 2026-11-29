@@ -150,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppEnvironment.shared.start()
             #if DEBUG
             if CommandLine.arguments.contains("--selftest") { DebugSelfTest.run() }
+            if CommandLine.arguments.contains("--hotkey-test") { DebugHotkeyTest.run() }
             if CommandLine.arguments.contains("--print-pairing") {
                 // 开发辅助：开始配对并把二维码内容打印到标准输出，供 xdisplay-testclient 使用。
                 Task { @MainActor in

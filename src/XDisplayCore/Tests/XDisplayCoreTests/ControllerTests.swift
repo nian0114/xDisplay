@@ -414,6 +414,16 @@ final class KeyComboTests: XCTestCase {
         XCTAssertEqual(KeyCombo.emergencyUnlock.display, "⌥Esc")
     }
 
+    func testOptionOnlyCombosAreFlaggedAsPossiblyBlocked() {
+        XCTAssertTrue(KeyCombo(keyCode: 0, modifiers: [.option]).mayBeBlockedBySystem)
+        XCTAssertTrue(KeyCombo.awayDefault.mayBeBlockedBySystem, "⌥⇧A")
+        XCTAssertTrue(KeyCombo.emergencyUnlock.mayBeBlockedBySystem, "⌥Esc")
+        XCTAssertFalse(KeyCombo(keyCode: 0, modifiers: [.control, .option]).mayBeBlockedBySystem)
+        XCTAssertFalse(KeyCombo(keyCode: 0, modifiers: [.command, .shift]).mayBeBlockedBySystem)
+        XCTAssertFalse(KeyCombo(keyCode: 0, modifiers: [.control, .option, .shift]).mayBeBlockedBySystem)
+        XCTAssertFalse(KeyCombo(keyCode: 0, modifiers: []).mayBeBlockedBySystem)
+    }
+
     func testGlobalShortcutValidity() {
         XCTAssertFalse(KeyCombo(keyCode: 0, modifiers: []).isValidGlobalShortcut)
         XCTAssertFalse(KeyCombo(keyCode: 0, modifiers: [.shift]).isValidGlobalShortcut)

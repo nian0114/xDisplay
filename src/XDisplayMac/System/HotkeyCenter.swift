@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Observation
 import XDisplayCore
 
 extension KeyCombo {
@@ -29,7 +30,7 @@ extension KeyCombo {
 final class HotkeyCenter {
     static let shared = HotkeyCenter()
 
-    private struct Entry { let ref: EventHotKeyRef; let handler: () -> Void }
+    private struct Entry { let ref: EventHotKeyRef; let combo: KeyCombo; let handler: () -> Void }
     private var entries: [UInt32: Entry] = [:]
     private var nextID: UInt32 = 1
     private var handlerInstalled = false
@@ -46,7 +47,7 @@ final class HotkeyCenter {
                                          GetApplicationEventTarget(), 0, &ref)
         guard status == noErr, let ref else { return nil }
         nextID += 1
-        entries[id] = Entry(ref: ref, handler: handler)
+        entries[id] = Entry(ref: ref, combo: combo, handler: handler)
         return id
     }
 
@@ -70,18 +71,37 @@ final class HotkeyCenter {
     }
 
     private func fire(_ id: UInt32) { entries[id]?.handler() }
+
+    #if DEBUG
+    /// 自检用：该组合键当前是否由本进程注册。
+    func isRegistered(_ combo: KeyCombo) -> Bool { entries.values.contains { $0.combo == combo } }
+
+    /// 自检用：向系统热键通道发送一个真实的「热键被按下」事件，走完整的 Carbon 处理器 → 回调路径。
+    func simulatePress(_ combo: KeyCombo) -> Bool {
+        guard let id = entries.first(where: { $0.value.combo == combo })?.key else { return false }
+        var event: EventRef?
+        guard CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event) == noErr, let event else { return false }
+        var hk = EventHotKeyID(signature: 0x78446B79, id: id)
+        SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                          MemoryLayout<EventHotKeyID>.size, &hk)
+        let r = SendEventToEventTarget(event, GetApplicationEventTarget())
+        ReleaseEvent(event)
+        return r == noErr
+    }
+    #endif
 }
 
 /// 管理场景快捷键与应用锁应急解除键的注册生命周期。
 @MainActor
+@Observable
 final class ShortcutManager {
-    private let controller: XDisplayController
-    private var sceneIDs: [UInt32] = []
-    private var emergencyID: UInt32?
+    @ObservationIgnored private let controller: XDisplayController
+    @ObservationIgnored private var sceneIDs: [UInt32] = []
+    @ObservationIgnored private var emergencyID: UInt32?
     /// 被占用而未能注册的场景 ID，界面据此提示冲突。
     private(set) var failedSceneIDs: Set<String> = []
     /// 录制快捷键期间挂起全部场景热键，否则已注册的组合键会直接触发场景而无法被录制。
-    private var suspended = false
+    @ObservationIgnored private var suspended = false
 
     func setSuspended(_ value: Bool) {
         suspended = value

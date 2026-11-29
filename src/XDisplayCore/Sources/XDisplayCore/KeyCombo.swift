@@ -29,6 +29,12 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
         !modifiers.intersection([.control, .option, .command]).isEmpty
     }
 
+    /// 仅用 ⌥ 或 ⌥⇧ 作修饰键的全局快捷键。macOS 15 起系统曾对这类组合限制过投递（沙盒应用最明显，之后有过调整，
+    /// 各版本表现不一），注册可能成功但按下后没有反应。建议加上 ⌃ 或 ⌘。
+    public var mayBeBlockedBySystem: Bool {
+        !modifiers.isEmpty && modifiers.isSubset(of: [.option, .shift]) && modifiers.contains(.option)
+    }
+
     /// 例如「⌥⇧A」。
     public var display: String {
         var s = ""
