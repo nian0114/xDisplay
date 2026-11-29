@@ -13,6 +13,22 @@
 
 后续阶段的代码按平台新增目录（蓝牙与通信协议、Android、iOS），共用协议在第二阶段确定。
 
+## 一键编译 / 测试
+
+仓库根目录的 `scripts/build.sh` 统一了各端的构建与测试，日志写入 `build/logs/`，失败时自动打印日志末尾：
+
+```sh
+scripts/build.sh all               # 构建 macOS 应用 + Android 调试包 → dist/
+scripts/build.sh mac               # 只构建 macOS 应用   → dist/macos/xDisplay.app
+scripts/build.sh android           # 只构建 Android      → dist/android/xDisplay-debug.apk
+scripts/build.sh --release all     # 发布版（Android 发布包未签名，需自行签名）
+scripts/build.sh test              # Swift 核心 + Mac 应用 + Android JVM 测试，每次都真实执行
+scripts/build.sh clean             # 清理构建产物
+scripts/build.sh -v mac            # 显示完整构建输出
+```
+
+脚本会自动定位 Android SDK（忽略指向上一级目录的错误 `ANDROID_HOME`），缺少 Xcode / xcodegen / JDK 时给出明确提示。`test` 会结束正在运行的 xDisplay（测试宿主需要独占状态文件）。iOS 在第四阶段加入后会并入同一脚本。
+
 ## 构建与运行
 
 ```sh
