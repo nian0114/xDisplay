@@ -74,7 +74,7 @@ private struct SceneCard: View {
                     }
                 }
 
-                FlowSteps(labels: scene.actions.map(\.label), run: run)
+                FlowSteps(labels: scene.actions.map { controller.label(for: $0) }, run: run)
 
                 HStack(spacing: 8) {
                     Text("全局快捷键").font(.system(size: 11.5)).foregroundStyle(Theme.txt2)
@@ -214,13 +214,32 @@ struct NewSceneSheet: View {
 
     @State private var name = ""
     @State private var icon: SceneIcon = .sliders
-    @State private var order: [SceneActionKey] = [.awakeOn, .extOff, .lockApp] +
-        SceneActionKey.userSelectable.filter { ![.awakeOn, .extOff, .lockApp].contains($0) }
-    @State private var selected: Set<SceneActionKey> = [.awakeOn, .extOff, .lockApp]
+    @State private var order: [SceneActionKey]
+    @State private var selected: Set<SceneActionKey>
+    /// 「自定义屏幕」动作各自勾选的目标屏幕。
+    @State private var targets: [SceneActionKey: Set<String>] = [:]
     @State private var shortcut: KeyCombo?
 
-    private var chosen: [SceneActionKey] { order.filter(selected.contains) }
-    private var valid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !chosen.isEmpty }
+    /// `preselect` 是默认勾选的动作；也用于界面快照。
+    init(preselect: [SceneActionKey] = [.awakeOn, .extOff, .lockApp]) {
+        _selected = State(initialValue: Set(preselect))
+        _order = State(initialValue: preselect + SceneActionKey.userSelectable.filter { !preselect.contains($0) })
+    }
+
+    /// 按当前顺序组装的步骤；目标按「屏幕列表」的顺序排列，保证结果稳定。
+    private var chosen: [SceneAction] {
+        let screens = controller.screenChoices.map(\.id)
+        return order.filter(selected.contains).map { key in
+            guard key.needsTargets else { return SceneAction(key) }
+            let picked = targets[key] ?? []
+            return SceneAction(key, targets: screens.filter(picked.contains))
+        }
+    }
+
+    private var valid: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && !chosen.isEmpty
+            && chosen.allSatisfy { !$0.key.needsTargets || !$0.targets.isEmpty }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -236,30 +255,17 @@ struct NewSceneSheet: View {
                 ScrollView {
                     VStack(spacing: 5) {
                         ForEach(Array(order.enumerated()), id: \.element) { idx, key in
-                            HStack(spacing: 8) {
-                                Toggle("", isOn: Binding(
-                                    get: { selected.contains(key) },
-                                    set: { if $0 { selected.insert(key) } else { selected.remove(key) } }
-                                )).labelsHidden().toggleStyle(.checkbox)
-                                Text(key.label).font(.system(size: 12, weight: .medium))
-                                Spacer()
-                                Button { order.swapAt(idx, idx - 1) } label: { Image(systemName: "arrow.up") }
-                                    .buttonStyle(.xSmall).disabled(idx == 0).help("上移")
-                                Button { order.swapAt(idx, idx + 1) } label: { Image(systemName: "arrow.down") }
-                                    .buttonStyle(.xSmall).disabled(idx == order.count - 1).help("下移")
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(selected.contains(key) ? Theme.accent.opacity(0.10) : Theme.fill, in: RoundedRectangle(cornerRadius: 6))
+                            actionRow(idx: idx, key: key)
                         }
                     }
                     .padding(6)
                 }
-                // 9 个动作放不下，固定高度并允许滚动（与原型的 max-height + overflow 一致）
-                .frame(height: 210)
+                // 动作较多，固定高度并允许滚动（与原型的 max-height + overflow 一致）
+                .frame(height: 250)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.hairlineStrong, lineWidth: 0.5))
                 NoticeBar(icon: "info.circle", text: chosen.isEmpty ? "尚未选择原子动作"
-                          : chosen.enumerated().map { "\($0 + 1). \($1.label)" }.joined(separator: "  →  "))
+                          : chosen.enumerated().map { "\($0 + 1). \(controller.label(for: $1))" }.joined(separator: "  →  "))
             }
             label("初始快捷键（可选，创建后也可在列表中随时录制）") {
                 HStack(spacing: 8) {
@@ -283,6 +289,64 @@ struct NewSceneSheet: View {
         .frame(width: 430)
         .background(Theme.windowBG)
         .onDisappear { recorder.stop() }
+    }
+
+    @ViewBuilder
+    private func actionRow(idx: Int, key: SceneActionKey) -> some View {
+        let on = selected.contains(key)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Toggle("", isOn: Binding(
+                    get: { on },
+                    set: { if $0 { selected.insert(key) } else { selected.remove(key) } }
+                )).labelsHidden().toggleStyle(.checkbox)
+                Text(key.label).font(.system(size: 12, weight: .medium))
+                Spacer()
+                Button { order.swapAt(idx, idx - 1) } label: { Image(systemName: "arrow.up") }
+                    .buttonStyle(.xSmall).disabled(idx == 0).help("上移")
+                Button { order.swapAt(idx, idx + 1) } label: { Image(systemName: "arrow.down") }
+                    .buttonStyle(.xSmall).disabled(idx == order.count - 1).help("下移")
+            }
+            if on && key.needsTargets { screenPicker(for: key) }
+            if on && key == .builtinOff {
+                Text("安全保护：至少会保留一块可用屏幕；若外接屏被拔出，内建屏会自动恢复。合盖状态下没有内建屏，此步骤会被跳过。")
+                    .font(.system(size: 10.5)).foregroundStyle(Theme.txt3).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 26)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(on ? Theme.accent.opacity(0.10) : Theme.fill, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    /// 「自定义屏幕」动作：勾选要断开 / 连接的具体屏幕（内建、外接、虚拟）。
+    private func screenPicker(for key: SceneActionKey) -> some View {
+        let choices = controller.screenChoices
+        let picked = targets[key] ?? []
+        return VStack(alignment: .leading, spacing: 4) {
+            if choices.isEmpty {
+                Text("未检测到可选的屏幕").font(.system(size: 11)).foregroundStyle(Theme.txt2)
+            }
+            ForEach(choices) { c in
+                HStack(spacing: 6) {
+                    Toggle(isOn: Binding(
+                        get: { picked.contains(c.id) },
+                        set: { v in
+                            var set = targets[key] ?? []
+                            if v { set.insert(c.id) } else { set.remove(c.id) }
+                            targets[key] = set
+                        }
+                    )) {
+                        Text(c.name).font(.system(size: 11.5))
+                    }
+                    .toggleStyle(.checkbox)
+                    Tag(text: c.kindTitle, tone: c.kind == .virtual ? .blue : (c.kind == .builtin ? .purple : .off))
+                }
+            }
+            if !choices.isEmpty && picked.isEmpty {
+                Text("请至少勾选一块屏幕").font(.system(size: 10.5)).foregroundStyle(Theme.orange)
+            }
+        }
+        .padding(.leading, 26).padding(.bottom, 2)
     }
 
     private func toggleRecord() {

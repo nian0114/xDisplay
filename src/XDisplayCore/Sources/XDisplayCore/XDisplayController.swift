@@ -189,6 +189,34 @@ public final class XDisplayController {
             return ia < ib
         }
         if result != displays { displays = result }
+        restoreIfNoOutput()
+    }
+
+    @ObservationIgnored private var restoring = false
+
+    /// 安全兜底：被我们断开的屏幕是唯一的画面来源时（例如内建屏已断开，外接屏又被拔掉），立刻恢复它们，
+    /// 否则 Mac 会没有任何可用显示器，用户无法操作。
+    private func restoreIfNoOutput() {
+        guard !restoring, !displays.contains(where: \.online), enabledVirtualCount == 0 else { return }
+        let off = displays.filter { !$0.online && intentionallyOff.contains($0.id) }
+        guard !off.isEmpty else { return }
+        restoring = true
+        defer { restoring = false }
+        var restored = false
+        // 优先恢复内建屏
+        for d in off.sorted(by: { $0.isBuiltin && !$1.isBuiltin }) {
+            do {
+                try displayBackend.setEnabled(d, true)
+                intentionallyOff.remove(d.id)
+                restored = true
+                log(.sys, "没有可用的显示器，已自动恢复：\(d.name)")
+            } catch {
+                log(.sys, "自动恢复显示器失败：\(d.name) — \(error.localizedDescription)")
+            }
+        }
+        guard restored else { return }
+        toast("没有可用的显示器，已自动恢复被断开的屏幕", .warn)
+        refreshDisplays()
     }
 
     /// 断开某显示器后是否仍有可用的画面输出（内置屏在线或有已挂载虚拟屏）。
@@ -197,11 +225,12 @@ public final class XDisplayController {
         return physical || enabledVirtualCount > 0
     }
 
-    public func setDisplay(id: String, on: Bool, source: EventSource = .mac) {
+    /// - Parameter allowBuiltin: 手动开关与手机遥控不允许动内建屏（受合盖保护策略管理）；场景里用户明确选择了内建屏时才放开。
+    public func setDisplay(id: String, on: Bool, source: EventSource = .mac, allowBuiltin: Bool = false) {
         guard let idx = displays.firstIndex(where: { $0.id == id }) else { return }
         let d = displays[idx]
         guard d.online != on else { return }
-        if d.isBuiltin {
+        if d.isBuiltin && !allowBuiltin {
             toast("内置显示器受合盖保护策略管理，无法手动断开", .warn)
             return
         }
@@ -454,6 +483,25 @@ public final class XDisplayController {
         persist()
     }
 
+    // MARK: - 场景动作的屏幕目标
+
+    /// 「自定义屏幕」动作可勾选的全部屏幕：内建屏、外接屏与虚拟屏。
+    public var screenChoices: [ScreenChoice] {
+        displays.map { ScreenChoice(id: $0.id, name: $0.name, kind: $0.isBuiltin ? .builtin : .external) }
+            + virtuals.map { ScreenChoice(id: $0.id, name: $0.name, kind: .virtual) }
+    }
+
+    private func screenName(_ id: String) -> String? {
+        displays.first { $0.id == id }?.name ?? virtuals.first { $0.id == id }?.name
+    }
+
+    /// 步骤的显示文案。自定义屏幕会带上屏幕名称，已不存在的屏幕标注为「已移除」。
+    public func label(for action: SceneAction) -> String {
+        guard action.key.needsTargets else { return action.key.label }
+        let names = action.targets.map { screenName($0) ?? "已移除的屏幕" }
+        return names.isEmpty ? action.key.label : "\(action.key.label)：\(names.joined(separator: "、"))"
+    }
+
     // MARK: - 设置
 
     public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
@@ -470,9 +518,20 @@ public final class XDisplayController {
     public func scene(id: String) -> SceneDefinition? { scenes.first { $0.id == id } }
 
     @discardableResult
-    public func createCustomScene(name: String, icon: SceneIcon, actions: [SceneActionKey], shortcut: KeyCombo?) -> SceneDefinition? {
+    public func createCustomScene(name: String, icon: SceneIcon, actions: [SceneAction], shortcut: KeyCombo?) -> SceneDefinition? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let valid = actions.filter { SceneActionKey.userSelectable.contains($0) }
+        var valid: [SceneAction] = []
+        for var a in actions where SceneActionKey.userSelectable.contains(a.key) {
+            if a.key.needsTargets {
+                // 去重并保持顺序；没有目标的自定义屏幕动作没有意义，整个场景视为无效
+                var seen = Set<String>()
+                a.targets = a.targets.filter { seen.insert($0).inserted }
+                guard !a.targets.isEmpty else { return nil }
+            } else {
+                a.targets = []
+            }
+            valid.append(a)
+        }
         guard !trimmed.isEmpty, !valid.isEmpty else { return nil }
         let scene = SceneDefinition(id: "custom_" + UUID().uuidString.prefix(8).lowercased(), name: trimmed, icon: icon,
                                     shortcut: shortcut, custom: true, actions: valid)
@@ -537,8 +596,8 @@ public final class XDisplayController {
         toast("场景「\(scene.name)」执行完成")
     }
 
-    private func perform(_ action: SceneActionKey, in scene: SceneDefinition) {
-        switch action {
+    private func perform(_ step: SceneAction, in scene: SceneDefinition) {
+        switch step.key {
         case .awakeOn: setAwake(true, mode: .forever, source: .scene)
         case .awakeOff: setAwake(false, mode: .forever, source: .scene)
         case .vscreenOn:
@@ -553,6 +612,24 @@ public final class XDisplayController {
             }
         case .extOff: setAllExternal(false, source: .scene)
         case .extOn: setAllExternal(true, source: .scene)
+        case .builtinOff, .builtinOn:
+            guard let builtin = displays.first(where: \.isBuiltin) else {
+                // 合盖模式下系统不会列出内建屏，这是正常情况
+                log(.scene, "未检测到内建屏幕（可能处于合盖状态），已跳过：\(step.key.label)")
+                return
+            }
+            setDisplay(id: builtin.id, on: step.key == .builtinOn, source: .scene, allowBuiltin: true)
+        case .customOff, .customOn:
+            let on = step.key == .customOn
+            for id in step.targets {
+                if let v = virtuals.first(where: { $0.id == id }) {
+                    if v.enabled != on { toggleVirtual(id: id, source: .scene) }
+                } else if displays.contains(where: { $0.id == id }) {
+                    setDisplay(id: id, on: on, source: .scene, allowBuiltin: true)
+                } else {
+                    log(.scene, "目标屏幕已不存在，已跳过（\(step.key.label)）")
+                }
+            }
         case .lockApp: lock(source: .scene, override: .app)
         case .lockSys: lock(source: .scene, override: .system)
         case .unlockApp: unlockAppLock(source: .scene)
