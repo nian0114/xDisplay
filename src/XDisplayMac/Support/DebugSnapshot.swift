@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import SwiftUI
 import XDisplayCore
 
 /// 开发辅助：`xDisplay --snapshot <目录>` 把主窗口各页面渲染为 PNG 后退出。不需要屏幕录制权限。
@@ -27,8 +28,25 @@ enum DebugSnapshot {
                     print("snapshot: \(r.rawValue)")
                 }
             }
+            snapshotSheets(into: dir)
             NSApp.terminate(nil)
         }
+    }
+
+    /// 弹窗（sheet）是独立窗口，主窗口快照拍不到，这里单独离屏渲染。
+    private static func snapshotSheets(into dir: String) {
+        let controller = AppEnvironment.shared.controller
+        func render(_ name: String, _ view: some View) {
+            let host = NSHostingView(rootView: view.environment(controller))
+            host.setFrameSize(host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+            print("snapshot: \(name) \(Int(host.bounds.width))x\(Int(host.bounds.height))")
+        }
+        render("sheet-new-scene", NewSceneSheet())
+        render("sheet-new-virtual", NewVirtualDisplaySheet())
     }
 }
 #endif

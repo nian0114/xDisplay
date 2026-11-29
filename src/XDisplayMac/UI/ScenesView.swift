@@ -233,25 +233,29 @@ struct NewSceneSheet: View {
                 }.frame(width: 130)
             }
             label("勾选并排序原子动作（按自上而下顺序执行）") {
-                VStack(spacing: 5) {
-                    ForEach(Array(order.enumerated()), id: \.element) { idx, key in
-                        HStack(spacing: 8) {
-                            Toggle("", isOn: Binding(
-                                get: { selected.contains(key) },
-                                set: { if $0 { selected.insert(key) } else { selected.remove(key) } }
-                            )).labelsHidden().toggleStyle(.checkbox)
-                            Text(key.label).font(.system(size: 12, weight: .medium))
-                            Spacer()
-                            Button { order.swapAt(idx, idx - 1) } label: { Image(systemName: "arrow.up") }
-                                .buttonStyle(.xSmall).disabled(idx == 0).help("上移")
-                            Button { order.swapAt(idx, idx + 1) } label: { Image(systemName: "arrow.down") }
-                                .buttonStyle(.xSmall).disabled(idx == order.count - 1).help("下移")
+                ScrollView {
+                    VStack(spacing: 5) {
+                        ForEach(Array(order.enumerated()), id: \.element) { idx, key in
+                            HStack(spacing: 8) {
+                                Toggle("", isOn: Binding(
+                                    get: { selected.contains(key) },
+                                    set: { if $0 { selected.insert(key) } else { selected.remove(key) } }
+                                )).labelsHidden().toggleStyle(.checkbox)
+                                Text(key.label).font(.system(size: 12, weight: .medium))
+                                Spacer()
+                                Button { order.swapAt(idx, idx - 1) } label: { Image(systemName: "arrow.up") }
+                                    .buttonStyle(.xSmall).disabled(idx == 0).help("上移")
+                                Button { order.swapAt(idx, idx + 1) } label: { Image(systemName: "arrow.down") }
+                                    .buttonStyle(.xSmall).disabled(idx == order.count - 1).help("下移")
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(selected.contains(key) ? Theme.accent.opacity(0.10) : Theme.fill, in: RoundedRectangle(cornerRadius: 6))
                         }
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(selected.contains(key) ? Theme.accent.opacity(0.10) : Theme.fill, in: RoundedRectangle(cornerRadius: 6))
                     }
+                    .padding(6)
                 }
-                .padding(6).frame(maxHeight: 210)
+                // 9 个动作放不下，固定高度并允许滚动（与原型的 max-height + overflow 一致）
+                .frame(height: 210)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.hairlineStrong, lineWidth: 0.5))
                 NoticeBar(icon: "info.circle", text: chosen.isEmpty ? "尚未选择原子动作"
