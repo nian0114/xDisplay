@@ -60,11 +60,12 @@
 
   /* ---------- Top Minimal Demo Control Bar ---------- */
   .demobar {
-    height: 48px;
+    min-height: 48px;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 0 20px;
+    gap: 8px;
+    padding: 6px 16px;
+    flex-wrap: wrap;
     background: rgba(24, 25, 30, 0.92);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
@@ -73,6 +74,7 @@
     top: 0;
     z-index: 80;
   }
+  @media (max-width: 1320px) { .brand-sub { display: none; } }
   .brand {
     display: flex;
     align-items: center;
@@ -140,6 +142,7 @@
   .d-btn.good { color: #32D74B; border-color: rgba(52, 199, 89, 0.32); background: rgba(52, 199, 89, 0.08); }
   .d-btn.good:hover:not(:disabled) { background: rgba(52, 199, 89, 0.16); }
   .d-btn.ble-mode { color: #64D2FF; border-color: rgba(100, 210, 255, 0.35); background: rgba(10, 132, 255, 0.14); }
+  .d-btn.sim-on { color: #64D2FF; border-color: rgba(100, 210, 255, 0.45); background: rgba(10, 132, 255, 0.18); }
   .d-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 
   .log-pill-count {
@@ -767,6 +770,20 @@
   .p-btn:hover { background: var(--accent); color: #FFFFFF; }
   .p-btn:hover .mt { color: rgba(255, 255, 255, 0.85); }
   .p-div { height: 0.5px; background: var(--hairline); margin: 6px 0; }
+  .p-defer-bar {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    background: rgba(0, 122, 255, 0.1);
+    color: #0066CC;
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+    margin-bottom: 6px;
+  }
+  .p-defer-bar svg { margin-top: 1px; }
   .p-chips { display: flex; gap: 5px; padding: 2px 6px; flex-wrap: wrap; }
   .p-chip {
     border: 0.5px solid var(--gray3);
@@ -1179,6 +1196,7 @@
   }
   .ble-banner.ok { background: rgba(52, 199, 89, 0.14); color: #1E8E3E; }
   .ble-banner.leaving { background: rgba(255, 149, 0, 0.14); color: #B26200; }
+  .ble-banner.deferred { background: rgba(0, 122, 255, 0.12); color: #0066CC; }
   .ble-banner.away { background: rgba(255, 59, 48, 0.12); color: #C92A22; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
 
@@ -1572,6 +1590,8 @@
   </select>
   <button class="d-btn warn" data-action="sim-leave" id="btnLeave"></button>
   <button class="d-btn good" data-action="sim-return" id="btnReturn"></button>
+  <button class="d-btn" data-action="sim-input" id="btnSimInput" title="模拟正在 Mac 上操作鼠标或键盘（触发防误锁）"></button>
+  <button class="d-btn" data-action="sim-video" id="btnSimVideo" title="模拟正在 Mac 上播放视频（触发防误锁）"></button>
   <button class="d-btn" data-action="toggle-channel" id="btnChannelToggle"></button>
   <button class="d-btn" data-action="reset" id="btnReset"></button>
   <button class="d-btn" data-action="toggle-log" id="btnLogToggle"></button>
@@ -1747,6 +1767,8 @@ const SVG = {
   info: (s=14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>`,
   checkCircle: (s=14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>`,
   alertTriangle: (s=14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>`,
+  keyboard: (s=14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>`,
+  video: (s=14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M10 9.5l5 2.5-5 2.5v-5z" fill="currentColor" stroke="none"/></svg>`,
 };
 
 /* ============================================================
@@ -1781,9 +1803,20 @@ const DEFAULTS = () => ({
     autoLock: true,
     threshold: -60,
     debounce: 5,
-    phase: 'near', // near | leaving | away | returning
+    guardActive: true,      // 电脑活跃防误锁总开关（默认开启，允许关闭）
+    guardInput: true,       // 键鼠操作检测（默认开启，允许关闭）
+    guardVideo: true,       // 视频播放检测（默认开启，允许关闭）
+    idleTimeout: 5,         // 原型默认 5 秒演示档位（正式版默认 30 秒）
+    deferReason: null,      // 'input' | 'video' | 'both' | null
+    idleCountdown: 0,
+    phase: 'near', // near | leaving | deferred | away | returning
     countdown: 0,
     activeSensor: 'watch',
+  },
+  simActivity: {
+    inputActive: false,
+    videoPlaying: false,
+    videoApp: 'Google Chrome · Bilibili',
   },
   settings: {
     autostart: true,
@@ -1829,7 +1862,7 @@ const DEFAULTS = () => ({
 
 let S = DEFAULTS();
 let logs = [];
-let timers = { ble: null, rssi: null, awakeTick: null, release: null, appLockTick: null };
+let timers = { ble: null, defer: null, rssi: null, awakeTick: null, release: null, appLockTick: null };
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2200,9 +2233,113 @@ async function runScene(id, src = 'mac') {
   render();
 }
 
-/* ---------------- BLE Proximity State Machine ---------------- */
+/* ---------------- BLE Proximity State Machine & Activity Guard ---------------- */
 function isSimSensorConnected() {
   return S.simDevice === 'watch' ? S.ble.watchConnected : S.ble.phoneConnected;
+}
+
+function evaluateGuard() {
+  const b = S.ble;
+  if (!b.guardActive) return null;
+  const inputHit = b.guardInput && (S.simActivity.inputActive || b.idleCountdown > 0);
+  const videoHit = b.guardVideo && S.simActivity.videoPlaying;
+  if (inputHit && videoHit) return 'both';
+  if (inputHit) return 'input';
+  if (videoHit) return 'video';
+  return null;
+}
+
+function deferReasonText(reason) {
+  if (reason === 'both') {
+    const inp = S.simActivity.inputActive ? '键鼠活跃' : `键鼠空闲倒计时 ${S.ble.idleCountdown}s`;
+    return `${inp} + 正在看视频（${S.simActivity.videoApp}）`;
+  }
+  if (reason === 'input') {
+    return S.simActivity.inputActive ? '检测到键鼠操作活跃' : `键鼠已停止，${S.ble.idleCountdown}s 无操作后自动锁屏`;
+  }
+  if (reason === 'video') {
+    return `正在播放视频（${S.simActivity.videoApp}）`;
+  }
+  return '本机活跃中';
+}
+
+function executeAwayAction(dev, devName, prefixLog) {
+  S.ble.phase = 'away';
+  S.ble.deferReason = null;
+  S.ble.idleCountdown = 0;
+  log(dev, `${prefixLog} → 下发指令：断开物理屏` + (S.ble.autoLock ? ' + 锁屏' : ''));
+  setAllExternal(false, dev);
+  if (S.ble.autoLock) lock(dev);
+  toast(`${devName} 离座联动：已断开物理屏` + (S.ble.autoLock ? '并锁屏' : ''));
+}
+
+function startDeferMonitor(dev, devName) {
+  clearInterval(timers.defer);
+  timers.defer = setInterval(() => {
+    if (S.ble.phase !== 'deferred') {
+      clearInterval(timers.defer);
+      return;
+    }
+    if (S.simActivity.inputActive) {
+      S.ble.idleCountdown = S.ble.idleTimeout;
+    } else if (S.ble.idleCountdown > 0) {
+      S.ble.idleCountdown--;
+    }
+    const reason = evaluateGuard();
+    if (reason) {
+      S.ble.deferReason = reason;
+      render();
+      return;
+    }
+    clearInterval(timers.defer);
+    executeAwayAction(dev, devName, '本机已恢复空闲且无视频播放');
+    render();
+  }, 1000);
+}
+
+function checkGuardSettingsWhileDeferred() {
+  if (S.ble.phase !== 'deferred') return;
+  const anyEnabled = S.ble.guardActive && (S.ble.guardInput || S.ble.guardVideo);
+  if (!anyEnabled) {
+    clearInterval(timers.defer);
+    S.ble.phase = 'near';
+    S.ble.deferReason = null;
+    S.ble.idleCountdown = 0;
+    log('sys', '在座防误锁已关闭 → 取消本次暂缓（避免误锁正在操作的桌面，待下次离座按新策略生效）');
+    toast('已取消本次暂缓，下次离座按新策略生效');
+    return;
+  }
+  const reason = evaluateGuard();
+  if (reason) {
+    S.ble.deferReason = reason;
+  }
+}
+
+function toggleSimInput() {
+  S.simActivity.inputActive = !S.simActivity.inputActive;
+  if (S.simActivity.inputActive) {
+    S.ble.idleCountdown = S.ble.idleTimeout;
+    log('mac', '模拟活跃：检测到鼠标/键盘操作（HID 空闲时长重置为 0s）');
+  } else {
+    if (S.ble.phase === 'deferred') {
+      S.ble.idleCountdown = S.ble.idleTimeout;
+      log('mac', `模拟活跃：键鼠停止操作（若无视频播放，${S.ble.idleTimeout}s 后补发离座锁屏）`);
+    } else {
+      S.ble.idleCountdown = 0;
+      log('mac', '模拟活跃：键鼠恢复空闲');
+    }
+  }
+  render();
+}
+
+function toggleSimVideo() {
+  S.simActivity.videoPlaying = !S.simActivity.videoPlaying;
+  if (S.simActivity.videoPlaying) {
+    log('mac', `模拟活跃：检测到视频播放（${S.simActivity.videoApp} 持有 PreventUserIdleDisplaySleep 断言）`);
+  } else {
+    log('mac', `模拟活跃：视频已暂停/关闭（防显示休眠断言已释放）`);
+  }
+  render();
 }
 
 function simLeave() {
@@ -2232,6 +2369,11 @@ function simLeave() {
     render();
     return;
   }
+  if (dev === 'watch' && S.ble.priority === 'phone' && S.ble.phoneConnected) {
+    log('ble', '当前触发优先级为「手机优先」，iPhone 仍在工位，忽略手表断连');
+    render();
+    return;
+  }
   if (!S.ble.automation) {
     S.ble.phase = 'away';
     log('ble', '近场自动化已暂停，不触发联动');
@@ -2240,18 +2382,25 @@ function simLeave() {
   }
   S.ble.phase = 'leaving';
   S.ble.countdown = S.ble.debounce;
-  log('ble', `[${devName}] 进入防抖窗口：${S.ble.debounce}s 内未重连则下发熄屏指令`);
+  log('ble', `[${devName}] 进入防抖窗口：${S.ble.debounce}s 内未重连则校验本机活跃并决定是否熄屏`);
   render();
   clearInterval(timers.ble);
+  clearInterval(timers.defer);
   timers.ble = setInterval(() => {
     S.ble.countdown--;
     if (S.ble.countdown <= 0) {
       clearInterval(timers.ble);
-      S.ble.phase = 'away';
-      log(dev, `防抖完成 → 下发指令：断开物理屏` + (S.ble.autoLock ? ' + 锁屏' : ''));
-      setAllExternal(false, dev);
-      if (S.ble.autoLock) lock(dev);
-      toast(`${devName} 离座联动：已断开物理屏` + (S.ble.autoLock ? '并锁屏' : ''));
+      if (S.simActivity.inputActive) S.ble.idleCountdown = S.ble.idleTimeout;
+      const reason = evaluateGuard();
+      if (reason) {
+        S.ble.phase = 'deferred';
+        S.ble.deferReason = reason;
+        log('sys', `电脑活跃防误锁生效（${deferReasonText(reason)}）→ 暂缓断开物理屏与锁屏`);
+        toast(`防误锁生效：${reason === 'video' ? '正在看视频' : reason === 'both' ? '键鼠活跃且在看视频' : '检测到键鼠操作'}，已暂缓锁屏`);
+        startDeferMonitor(dev, devName);
+      } else {
+        executeAwayAction(dev, devName, '防抖完成（本机空闲且未播放视频）');
+      }
     }
     render();
   }, 1000);
@@ -2265,6 +2414,23 @@ function simReturn() {
     return;
   }
   clearInterval(timers.ble);
+  clearInterval(timers.defer);
+  if (S.ble.phase === 'deferred') {
+    if (dev === 'watch') {
+      S.ble.watchConnected = true;
+      S.ble.watchRssi = -46;
+    } else {
+      S.ble.phoneConnected = true;
+      S.ble.phoneRssi = -54;
+    }
+    S.ble.phase = 'near';
+    S.ble.deferReason = null;
+    S.ble.idleCountdown = 0;
+    log('ble', `活跃暂缓期间 ${devName} 蓝牙重连 → 取消离座联动，保持正常使用`);
+    toast(`${devName} 已重连，解除活跃暂缓状态`);
+    render();
+    return;
+  }
   if (S.ble.phase === 'leaving') log('ble', `防抖窗口内 ${devName} 重连 → 取消熄屏指令（防抖生效）`);
   if (dev === 'watch') {
     S.ble.watchConnected = true;
@@ -2397,6 +2563,12 @@ function renderDemoBtns() {
   $('#simDeviceSelect').value = S.simDevice;
   $('#btnLeave').disabled = !conn;
   $('#btnReturn').disabled = conn;
+  const inBtn = $('#btnSimInput');
+  inBtn.classList.toggle('sim-on', S.simActivity.inputActive);
+  inBtn.innerHTML = `${SVG.keyboard(13)}<span>${S.simActivity.inputActive ? '键鼠：活跃中' : '模拟键鼠操作'}</span>`;
+  const vidBtn = $('#btnSimVideo');
+  vidBtn.classList.toggle('sim-on', S.simActivity.videoPlaying);
+  vidBtn.innerHTML = `${SVG.video(13)}<span>${S.simActivity.videoPlaying ? '视频：播放中' : '模拟看视频'}</span>`;
   const chBtn = $('#btnChannelToggle');
   chBtn.classList.toggle('ble-mode', S.channel === 'ble');
   chBtn.innerHTML = S.channel === 'ble' ? `${SVG.bluetooth(13)}<span>通道：BLE 蓝牙直连</span>` : `${SVG.wifi(13)}<span>通道：局域网直连</span>`;
@@ -2415,6 +2587,11 @@ function renderPanel() {
       <span style="flex:1"></span>
       <span class="tag ${extOnline() > 0 ? 'on' : 'off'}">${st.title}</span>
     </div>
+    ${
+      S.ble.phase === 'deferred'
+        ? `<div class="p-defer-bar">${SVG.shield(13)}<span>传感设备已断开 · ${esc(deferReasonText(S.ble.deferReason))}，已暂缓自动锁屏</span></div>`
+        : ''
+    }
     <div class="p-sec">物理屏信号</div>
     ${externals()
       .map(
@@ -2635,6 +2812,25 @@ function viewScenes() {
 }
 
 function viewMobile() {
+  const b = S.ble;
+  const phaseTag =
+    b.phase === 'leaving'
+      ? { text: `防抖 ${b.countdown}s`, cls: 'orange' }
+      : b.phase === 'deferred'
+      ? { text: '活跃暂缓', cls: 'blue' }
+      : b.phase === 'away'
+      ? { text: '已离座', cls: 'red' }
+      : b.phase === 'returning'
+      ? { text: '回座校验中', cls: 'orange' }
+      : { text: '在座', cls: 'on' };
+  const phaseSub =
+    b.phase === 'deferred'
+      ? `设备已断开 · ${deferReasonText(b.deferReason)}，已暂缓断屏与锁屏`
+      : `Apple Watch：${b.watchConnected ? b.watchRssi + ' dBm' : '未连接'} · iPhone：${b.phoneConnected ? b.phoneRssi + ' dBm' : '未连接'}`;
+  const liveActivityDesc =
+    (S.simActivity.inputActive ? '键鼠活跃中（HID 空闲 0s）' : '键鼠空闲') +
+    ' · ' +
+    (S.simActivity.videoPlaying ? `正在播放视频（${S.simActivity.videoApp}）` : '未检测到视频播放');
   return `
     <h2>联动与连接</h2>
     <div class="desc">三通道传输架构（局域网 WebSocket + BLE GATT 蓝牙直连 + Phase 3 Server 中继）</div>
@@ -2679,6 +2875,90 @@ function viewMobile() {
       </div>`;
       })
       .join('')}
+    <div class="sec-title">近场自动化</div>
+    <div class="set-group">
+      <div class="set-row">
+        <div class="grow"><div class="set-name">当前状态</div><div class="set-sub">${esc(phaseSub)}</div></div>
+        <span class="tag ${phaseTag.cls}">${phaseTag.text}</span>
+      </div>
+      <div class="set-row">
+        <div class="grow"><div class="set-name">近场自动化总开关</div><div class="set-sub">离开断屏锁屏 · 靠近亮屏并免密撤除应用锁</div></div>
+        <button class="sw ${b.automation ? 'on' : ''}" data-action="ble-toggle"></button>
+      </div>
+      <div class="set-row">
+        <div class="grow"><div class="set-name">触发设备优先级</div><div class="set-sub">同时有手机和手表时，以谁的离开 / 回来为准</div></div>
+        <select data-action="ble-priority">
+          <option value="watch" ${b.priority === 'watch' ? 'selected' : ''}>手表优先</option>
+          <option value="phone" ${b.priority === 'phone' ? 'selected' : ''}>手机优先</option>
+          <option value="any" ${b.priority === 'any' ? 'selected' : ''}>任一设备离开即触发</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="grow"><div class="set-name">离开时自动锁屏</div><div class="set-sub">按「系统偏好」中的默认锁屏方式执行</div></div>
+        <button class="sw ${b.autoLock ? 'on' : ''}" data-action="ble-lock-toggle"></button>
+      </div>
+      <div class="set-row">
+        <div class="grow"><div class="set-name">Apple Watch 独立贴身近场</div><div class="set-sub">不依赖手机，手表自己通过蓝牙感知离开与靠近</div></div>
+        <button class="sw ${b.watchProximity ? 'on' : ''}" data-action="watch-prox-toggle"></button>
+      </div>
+      <div class="set-row">
+        <div class="grow"><div class="set-name">离开防抖</div><div class="set-sub">断开后在该时间内重新连接则不触发联动，避免短暂信号抖动误锁屏</div></div>
+        <select data-action="ble-debounce">
+          ${[5, 15, 30, 60].map(v => `<option value="${v}" ${b.debounce === v ? 'selected' : ''}>${v} 秒</option>`).join('')}
+        </select>
+      </div>
+    </div>
+    <div class="sec-title">电脑活跃防误锁 <span class="tag blue">v1.5 新增 · 默认开启</span></div>
+    <div class="set-group">
+      <div class="set-row">
+        <div class="grow">
+          <div class="set-name">电脑活跃时暂缓离座联动</div>
+          <div class="set-sub">手机没电或蓝牙意外断开时，若检测到正在操作电脑或看视频，则暂缓自动断屏与锁屏（不影响手动锁屏与场景）</div>
+        </div>
+        <button class="sw ${b.guardActive ? 'on' : ''}" data-action="guard-active-toggle"></button>
+      </div>
+      ${
+        b.guardActive
+          ? `
+      <div class="set-row">
+        <div class="grow">
+          <div class="set-name">键鼠操作检测</div>
+          <div class="set-sub">检测鼠标移动、点击、滚轮与键盘操作（仅读取系统 HID 空闲时长，不监听按键）</div>
+        </div>
+        <button class="sw ${b.guardInput ? 'on' : ''}" data-action="guard-input-toggle"></button>
+      </div>
+      ${
+        b.guardInput
+          ? `
+      <div class="set-row">
+        <div class="grow">
+          <div class="set-name">键鼠无操作判定时长</div>
+          <div class="set-sub">设备离线状态下，连续无键鼠操作超过该时长（且未在看视频）后自动补发离座锁屏</div>
+        </div>
+        <select data-action="guard-idle-timeout">
+          <option value="5" ${b.idleTimeout === 5 ? 'selected' : ''}>5 秒（演示）</option>
+          <option value="15" ${b.idleTimeout === 15 ? 'selected' : ''}>15 秒</option>
+          <option value="30" ${b.idleTimeout === 30 ? 'selected' : ''}>30 秒（默认）</option>
+          <option value="60" ${b.idleTimeout === 60 ? 'selected' : ''}>60 秒</option>
+          <option value="120" ${b.idleTimeout === 120 ? 'selected' : ''}>2 分钟</option>
+        </select>
+      </div>`
+          : ''
+      }
+      <div class="set-row">
+        <div class="grow">
+          <div class="set-name">视频播放检测</div>
+          <div class="set-sub">检测浏览器网页视频（B站/YouTube 等）、本地播放器及会议共享屏幕的防显示休眠断言，不误判后台纯音乐</div>
+        </div>
+        <button class="sw ${b.guardVideo ? 'on' : ''}" data-action="guard-video-toggle"></button>
+      </div>`
+          : ''
+      }
+    </div>
+    <div class="notice-bar">
+      ${SVG.shield(14)}
+      <span>当前本机检测：${esc(liveActivityDesc)}（可在顶部演示栏切换「模拟键鼠操作 / 模拟看视频」体验防误锁）</span>
+    </div>
     <div class="sec-title">Server / 中继节点 <span class="tag orange">Phase 3 预留</span></div>
     <div class="set-group">
       <div class="set-row"><div class="grow"><div class="set-name">Server 地址</div></div><input type="text" placeholder="wss://relay.example.com:9443" style="width:230px" disabled></div>
@@ -2753,10 +3033,11 @@ function viewSettings() {
     </div>
     <div class="sec-title">权限状态（最小权限透明提示）</div>
     <div class="set-group">
-      <div class="set-row"><div class="grow"><div class="set-name">屏幕显示控制</div><div class="set-sub">用于虚拟屏创建与物理屏信号管理</div></div><span class="tag on">已授权</span></div>
-      <div class="set-row"><div class="grow"><div class="set-name">辅助功能（全局快捷键）</div><div class="set-sub">用于监听全局快捷键组合</div></div><span class="tag on">已授权</span></div>
+      <div class="set-row"><div class="grow"><div class="set-name">屏幕显示控制</div><div class="set-sub">用于虚拟屏创建与物理屏信号管理（系统显示配置接口，无需额外授权）</div></div><span class="tag on">无需授权</span></div>
+      <div class="set-row"><div class="grow"><div class="set-name">全局快捷键</div><div class="set-sub">使用系统热键注册，不监听键盘输入，无需辅助功能权限</div></div><span class="tag on">无需授权</span></div>
+      <div class="set-row"><div class="grow"><div class="set-name">键鼠空闲与视频检测</div><div class="set-sub">仅读取系统 HID 空闲时长与防显示休眠断言，不监听按键、不录屏</div></div><span class="tag on">无需授权</span></div>
       <div class="set-row"><div class="grow"><div class="set-name">本地网络</div><div class="set-sub">用于 Bonjour 发现与局域网通信</div></div><span class="tag on">已授权</span></div>
-      <div class="set-row"><div class="grow"><div class="set-name">蓝牙</div><div class="set-sub">用于与手机建立近场感知链路</div></div><span class="tag on">已授权</span></div>
+      <div class="set-row"><div class="grow"><div class="set-name">蓝牙</div><div class="set-sub">用于与手机、手表建立近场感知链路</div></div><span class="tag on">已授权</span></div>
     </div>
   `;
 }
@@ -2870,6 +3151,8 @@ function phAuto() {
   const banner =
     b.phase === 'leaving'
       ? `<div class="ble-banner leaving">${SVG.clock(14)}<span>${activeDev} 断开 · 防抖 ${b.countdown}s 后熄屏</span></div>`
+      : b.phase === 'deferred'
+      ? `<div class="ble-banner deferred">${SVG.shield(14)}<span>${activeDev} 断开 · ${esc(deferReasonText(b.deferReason))}，已暂缓锁屏</span></div>`
       : b.phase === 'away'
       ? `<div class="ble-banner away">${SVG.bluetoothOff(14)}<span>已离座（${activeDev}）· 物理屏已断开</span></div>`
       : b.phase === 'returning'
@@ -2918,6 +3201,41 @@ function phAuto() {
         <div class="grow"><div class="nm">靠近确认窗口</div><div class="mt">RSSI 连续 3 秒高于阈值才亮屏</div></div>
         <span class="tag blue">3 秒</span>
       </div>
+    </div>
+    <div class="ph-sec">电脑活跃防误锁（Mac 端同步）</div>
+    <div class="ph-card">
+      <div class="ph-row">
+        <div class="grow"><div class="nm">电脑活跃防误锁</div><div class="mt">手机没电或蓝牙误断时，活跃则暂缓锁屏</div></div>
+        <button class="sw ${b.guardActive ? 'on' : ''}" data-action="guard-active-toggle" data-src="phone"></button>
+      </div>
+      ${
+        b.guardActive
+          ? `
+      <div class="ph-row">
+        <div class="grow"><div class="nm">键鼠操作检测</div><div class="mt">检测到鼠标或键盘操作时暂缓</div></div>
+        <button class="sw sm ${b.guardInput ? 'on' : ''}" data-action="guard-input-toggle" data-src="phone"></button>
+      </div>
+      ${
+        b.guardInput
+          ? `
+      <div class="ph-row">
+        <div class="grow"><div class="nm">无操作判定时长</div><div class="mt">超时空闲后补发离座锁屏</div></div>
+        <select data-action="guard-idle-timeout" data-src="phone">
+          <option value="5" ${b.idleTimeout === 5 ? 'selected' : ''}>5 秒（演示）</option>
+          <option value="15" ${b.idleTimeout === 15 ? 'selected' : ''}>15 秒</option>
+          <option value="30" ${b.idleTimeout === 30 ? 'selected' : ''}>30 秒</option>
+          <option value="60" ${b.idleTimeout === 60 ? 'selected' : ''}>60 秒</option>
+          <option value="120" ${b.idleTimeout === 120 ? 'selected' : ''}>2 分钟</option>
+        </select>
+      </div>`
+          : ''
+      }
+      <div class="ph-row">
+        <div class="grow"><div class="nm">视频播放检测</div><div class="mt">看网页或本地视频时暂缓断屏锁屏</div></div>
+        <button class="sw sm ${b.guardVideo ? 'on' : ''}" data-action="guard-video-toggle" data-src="phone"></button>
+      </div>`
+          : ''
+      }
     </div>
     <div class="ph-sec">生效条件</div>
     <div class="ph-card">
@@ -3447,12 +3765,37 @@ document.addEventListener('click', e => {
     }
     case 'ble-toggle':
       S.ble.automation = !S.ble.automation;
-      log('phone', `近场自动化 → ${S.ble.automation ? '启用' : '暂停'}`);
+      log(src, `近场自动化 → ${S.ble.automation ? '启用' : '暂停'}`);
       render();
       break;
     case 'ble-lock-toggle':
       S.ble.autoLock = !S.ble.autoLock;
-      renderPhone();
+      log(src, `离开时自动锁屏 → ${S.ble.autoLock ? '开启' : '关闭'}`);
+      render();
+      break;
+    case 'guard-active-toggle':
+      S.ble.guardActive = !S.ble.guardActive;
+      log(src, `电脑活跃防误锁 → ${S.ble.guardActive ? '开启' : '关闭'}`);
+      checkGuardSettingsWhileDeferred();
+      render();
+      break;
+    case 'guard-input-toggle':
+      S.ble.guardInput = !S.ble.guardInput;
+      log(src, `键鼠操作检测 → ${S.ble.guardInput ? '开启' : '关闭'}`);
+      checkGuardSettingsWhileDeferred();
+      render();
+      break;
+    case 'guard-video-toggle':
+      S.ble.guardVideo = !S.ble.guardVideo;
+      log(src, `视频播放检测 → ${S.ble.guardVideo ? '开启' : '关闭'}`);
+      checkGuardSettingsWhileDeferred();
+      render();
+      break;
+    case 'sim-input':
+      toggleSimInput();
+      break;
+    case 'sim-video':
+      toggleSimVideo();
       break;
     case 'sim-leave':
       simLeave();
@@ -3496,8 +3839,8 @@ document.addEventListener('change', e => {
     renderDemoBtns();
   } else if (a === 'ble-priority') {
     S.ble.priority = el.value;
-    log('phone', `近场触发设备优先级 → ${el.value === 'watch' ? 'Apple Watch 优先' : el.value === 'phone' ? 'iPhone 优先' : '任意设备'}`);
-    renderPhone();
+    log(el.dataset.src || 'mac', `近场触发设备优先级 → ${el.value === 'watch' ? 'Apple Watch 优先' : el.value === 'phone' ? 'iPhone 优先' : '任意设备'}`);
+    render();
   } else if (a === 'set-select') {
     S.settings[el.dataset.key] = el.value;
     log('mac', `偏好变更：${el.dataset.key} → ${el.value}`);
@@ -3514,8 +3857,13 @@ document.addEventListener('change', e => {
     else renderPanel();
   } else if (a === 'ble-debounce') {
     S.ble.debounce = parseInt(el.value, 10);
-    log('phone', `离开防抖延迟 → ${el.value}s`);
-    renderPhone();
+    log(el.dataset.src || 'mac', `离开防抖延迟 → ${el.value}s`);
+    render();
+  } else if (a === 'guard-idle-timeout') {
+    S.ble.idleTimeout = parseInt(el.value, 10);
+    if (S.simActivity.inputActive) S.ble.idleCountdown = S.ble.idleTimeout;
+    log(el.dataset.src || 'mac', `键鼠无操作判定时长 → ${el.value}s`);
+    render();
   }
 });
 
@@ -3594,6 +3942,7 @@ function tickClock() {
 
 function resetDemo() {
   clearInterval(timers.ble);
+  clearInterval(timers.defer);
   clearInterval(timers.rssi);
   clearInterval(timers.awakeTick);
   clearTimeout(timers.release);
