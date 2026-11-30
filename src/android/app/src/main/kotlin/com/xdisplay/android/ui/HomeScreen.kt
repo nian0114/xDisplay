@@ -362,8 +362,43 @@ private fun AutoTab(vm: MainViewModel, link: LinkState) {
                 listOf("watch" to "手表优先", "phone" to "手机优先", "any" to "任意设备"), prox.priority, enabled = on,
             ) { vm.run(Command.Proximity(ProximityPatch(priority = it))) }
         }
-        SwitchRow("离开时自动锁屏", "策略：" + if (snap.lockMode == "app") "xDisplay 应用锁（回座免密）" else "macOS 系统锁", prox.autoLock, enabled = on) {
-            vm.run(Command.Proximity(ProximityPatch(autoLock = it)))
+        val awayOptions = buildList {
+            add("default" to "默认（断屏+锁屏）")
+            snap.scenes.forEach { add("scene:${it.id}" to "场景：${it.name}") }
+        }
+        val awaySub = if (prox.awayAction.startsWith("scene:")) {
+            val scName = snap.scenes.firstOrNull { "scene:${it.id}" == prox.awayAction }?.name
+            if (scName != null) "已绑定场景「$scName」，由场景步骤决定锁屏" else "执行所选离座场景"
+        } else {
+            "默认断开外接屏并按下方开关决定是否锁屏"
+        }
+        Row2("离开时执行", awaySub) {
+            Picker(awayOptions, prox.awayAction, enabled = on) {
+                vm.run(Command.Proximity(ProximityPatch(awayAction = it)))
+            }
+        }
+        if (prox.awayAction == "default") {
+            SwitchRow("离开时自动锁屏", "策略：" + if (snap.lockMode == "app") "xDisplay 应用锁（回座免密）" else "macOS 系统锁", prox.autoLock, enabled = on) {
+                vm.run(Command.Proximity(ProximityPatch(autoLock = it)))
+            }
+        }
+        val returnOptions = buildList {
+            add("default" to "默认（亮屏+解应用锁）")
+            snap.scenes.forEach { add("scene:${it.id}" to "场景：${it.name}") }
+            add("none" to "不执行动作")
+        }
+        val returnSub = when {
+            prox.returnAction == "none" -> "仅更新在座状态，不自动亮屏或解锁"
+            prox.returnAction.startsWith("scene:") -> {
+                val scName = snap.scenes.firstOrNull { "scene:${it.id}" == prox.returnAction }?.name
+                if (scName != null) "回座确认后自动执行场景「$scName」" else "执行所选回座场景"
+            }
+            else -> "默认恢复外接屏并免密解除应用锁"
+        }
+        Row2("回座时执行", returnSub) {
+            Picker(returnOptions, prox.returnAction, enabled = on) {
+                vm.run(Command.Proximity(ProximityPatch(returnAction = it)))
+            }
         }
         SwitchRow("Apple Watch 独立贴身近场", "不依赖手机，手表自己感知离开与靠近", prox.watchProximity, enabled = on, divider = false) {
             vm.run(Command.Proximity(ProximityPatch(watchProximity = it)))

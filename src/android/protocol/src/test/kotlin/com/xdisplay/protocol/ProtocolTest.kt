@@ -266,6 +266,8 @@ class FixtureTest {
         assertEquals("leaving", s.prox.phase)
         assertTrue(s.prox.guardActive)
         assertEquals(30, s.prox.idleTimeout)
+        assertEquals("scene:away", s.prox.awayAction)
+        assertEquals("scene:back", s.prox.returnAction)
         assertNull(s.prox.deferReason)
 
         val bare = Wire.json.decodeFromJsonElement(kotlinx.serialization.serializer<WireMessage>(), fixtures.getValue("state.bare")).s!!
@@ -273,6 +275,8 @@ class FixtureTest {
         assertEquals("正在播放视频（Google Chrome）", bare.prox.deferReason)
         assertFalse(bare.prox.guardActive)
         assertEquals(60, bare.prox.idleTimeout)
+        assertEquals("default", bare.prox.awayAction)
+        assertEquals("none", bare.prox.returnAction)
     }
 
     @Test fun legacyProximitySnapshotDecodesWithGuardDefaults() {
@@ -282,6 +286,8 @@ class FixtureTest {
         assertTrue(prox.guardInput)
         assertTrue(prox.guardVideo)
         assertEquals(30, prox.idleTimeout)
+        assertEquals("default", prox.awayAction)
+        assertEquals("default", prox.returnAction)
         assertNull(prox.deferReason)
     }
 

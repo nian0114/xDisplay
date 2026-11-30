@@ -43,6 +43,10 @@ data class ProximityPatch(
     val guardInput: Boolean? = null,
     val guardVideo: Boolean? = null,
     val idleTimeout: Int? = null,
+    /** "default" 或 "scene:<id>" */
+    val awayAction: String? = null,
+    /** "default" / "none" / "scene:<id>" */
+    val returnAction: String? = null,
 )
 
 @Serializable
@@ -157,6 +161,10 @@ data class StateSnapshot(
         val guardInput: Boolean = true,
         val guardVideo: Boolean = true,
         val idleTimeout: Int = 30,
+        /** "default" 或 "scene:<id>" */
+        val awayAction: String = "default",
+        /** "default" / "none" / "scene:<id>" */
+        val returnAction: String = "default",
         /** near / leaving / deferred / away / returning */
         val phase: String,
         val countdown: Int,
