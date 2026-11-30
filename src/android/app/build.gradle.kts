@@ -8,12 +8,36 @@ android {
     namespace = "com.xdisplay.android"
     compileSdk = 36
 
+    val releaseVersionName = providers.gradleProperty("xdisplayVersionName").orElse("0.1.0").get()
+    val releaseVersionCode = providers.gradleProperty("xdisplayVersionCode").map { it.toInt() }.orElse(1).get()
+
+    val keystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+    val keystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+    val keyAliasName = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+    val keyPasswordValue = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+    val hasReleaseSigning = !keystorePath.isNullOrBlank()
+        && !keystorePassword.isNullOrBlank()
+        && !keyAliasName.isNullOrBlank()
+        && !keyPasswordValue.isNullOrBlank()
+        && file(keystorePath).exists()
+
     defaultConfig {
         applicationId = "com.xdisplay.android"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
+    }
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordValue
+            }
+        }
     }
 
     buildTypes {
@@ -21,6 +45,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
