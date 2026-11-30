@@ -308,7 +308,7 @@ private struct ProximitySection: View {
 
     private var phaseDetail: String {
         if engine.phase == .deferred {
-            return "设备已离座 · \(engine.deferReason ?? "检测到本机活跃")，已暂缓断屏与锁屏"
+            return "设备已离座 · \(engine.deferDetailText)"
         }
         func s(_ k: DeviceKind) -> String {
             let name = k == .watch ? "Apple Watch" : "手机"
@@ -344,6 +344,8 @@ private struct ActivityGuardSection: View {
                         SetRow(title: "键鼠无操作判定时长",
                                subtitle: "设备离线状态下，连续无键鼠操作超过该时长（且未在看视频）后自动补发离座锁屏") {
                             Picker("", selection: bind(\.idleTimeout)) {
+                                Text("5 秒").tag(5)
+                                Text("10 秒").tag(10)
                                 Text("15 秒").tag(15)
                                 Text("30 秒（默认）").tag(30)
                                 Text("60 秒").tag(60)

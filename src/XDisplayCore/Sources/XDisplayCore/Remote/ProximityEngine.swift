@@ -38,6 +38,10 @@ public final class ProximityEngine {
     public private(set) var activeSensor: DeviceKind?
     /// 处于 `.deferred` 状态时的具体暂缓原因（供界面展示与远程快照同步）。
     public private(set) var deferReason: String?
+    /// 处于 `.deferred` 状态且命中键鼠保护时，当前已静置的秒数（仅本地界面展示倒计时，不触发远程高频广播）。
+    public private(set) var deferIdleSeconds: Int?
+    /// 处于 `.deferred` 状态时当前命中的视频应用名（仅本地界面拼接文案用）。
+    @ObservationIgnored private var deferVideoLabel: String?
 
     /// 连续多少次上报才算稳定靠近。
     public static let returnSamples = 3
@@ -81,6 +85,19 @@ public final class ProximityEngine {
         activityDetector.currentActivity()
     }
 
+    /// 供 macOS 本地界面展示的详细暂缓说明（含距上次键鼠操作秒数与剩余静置倒计时）。
+    public var deferDetailText: String {
+        let timeout = settings.idleTimeout
+        if let idle = deferIdleSeconds {
+            let remain = max(1, timeout - idle)
+            if let video = deferVideoLabel {
+                return "距上次键鼠操作 \(idle)s · \(video)，已暂缓断屏与锁屏"
+            }
+            return "距上次键鼠操作 \(idle)s（再静置 \(remain)s 后自动锁屏）"
+        }
+        return "\(deferReason ?? "检测到本机活跃")，已暂缓断屏与锁屏"
+    }
+
     private var settings: ProximitySettings { controller?.proximity ?? ProximitySettings() }
     /// 低于该 RSSI（dBm）即视为已走出近场范围。
     public var leaveThreshold: Int { settings.threshold - Self.leaveHysteresis }
@@ -113,7 +130,7 @@ public final class ProximityEngine {
         if phase == .leaving, activeSensor == kind, recoveredNear {
             phase = .near
             countdown = 0
-            deferReason = nil
+            clearDeferState()
             lostDuringAway.removeAll()
             controller.log(.ble, "防抖窗口内 \(name(kind)) 回到近场（\(rssi) dBm）→ 取消熄屏指令（防抖生效）")
             return
@@ -121,7 +138,7 @@ public final class ProximityEngine {
         if phase == .deferred, activeSensor == kind, recoveredNear {
             phase = .near
             countdown = 0
-            deferReason = nil
+            clearDeferState()
             lostDuringAway.removeAll()
             controller.log(.ble, "活跃暂缓期间 \(name(kind)) 回到近场（\(rssi) dBm）→ 取消离座联动，保持在座")
             return
@@ -190,7 +207,7 @@ public final class ProximityEngine {
         activeSensor = kind
         lostDuringAway = [kind]
         returnStreak = 0
-        deferReason = nil
+        clearDeferState()
         guard s.automation else {
             phase = .away
             controller.log(.ble, "近场自动化已暂停，不触发联动")
@@ -215,11 +232,11 @@ public final class ProximityEngine {
             countdown -= 1
             guard countdown <= 0 else { return }
             countdown = 0
-            if let reason = evaluateActivityGuard() {
+            if let hit = evaluateActivityGuard() {
                 phase = .deferred
-                deferReason = reason
-                controller.log(.sys, "电脑活跃防误锁生效（\(reason)）→ 暂缓断开物理屏与锁屏")
-                controller.toast("防误锁生效：\(reason)，已暂缓自动锁屏")
+                applyDeferHit(hit)
+                controller.log(.sys, "电脑活跃防误锁生效（\(deferDetailText)）→ 暂缓断开物理屏与锁屏")
+                controller.toast("防误锁生效：\(deferDetailText)")
                 return
             }
             executeAway(kind: kind, prefix: "防抖完成")
@@ -229,7 +246,7 @@ public final class ProximityEngine {
         if phase == .deferred {
             guard settings.automation else {
                 phase = .away
-                deferReason = nil
+                clearDeferState()
                 controller.log(.ble, "近场自动化已暂停，退出活跃暂缓")
                 return
             }
@@ -237,14 +254,15 @@ public final class ProximityEngine {
                 cancelDeferDueToGuardDisabled()
                 return
             }
-            if let reason = evaluateActivityGuard() {
-                if reason != deferReason {
-                    deferReason = reason
-                    controller.log(.sys, "活跃暂缓状态更新：\(reason)")
+            if let hit = evaluateActivityGuard() {
+                let prevReason = deferReason
+                applyDeferHit(hit)
+                if hit.reason != prevReason {
+                    controller.log(.sys, "活跃暂缓状态更新：\(hit.reason)")
                 }
                 return
             }
-            deferReason = nil
+            clearDeferState()
             executeAway(kind: kind, prefix: "本机已恢复空闲且无视频播放")
         }
     }
@@ -254,14 +272,14 @@ public final class ProximityEngine {
         guard phase == .deferred else { return }
         if !settings.automation {
             phase = .away
-            deferReason = nil
+            clearDeferState()
             controller?.log(.ble, "近场自动化已暂停，退出活跃暂缓")
             return
         }
         if !isAnyGuardEnabled {
             cancelDeferDueToGuardDisabled()
-        } else if let reason = evaluateActivityGuard(), reason != deferReason {
-            deferReason = reason
+        } else if let hit = evaluateActivityGuard() {
+            applyDeferHit(hit)
         }
     }
 
@@ -269,32 +287,53 @@ public final class ProximityEngine {
         settings.guardActive && (settings.guardInput || settings.guardVideo)
     }
 
+    private func clearDeferState() {
+        deferReason = nil
+        deferIdleSeconds = nil
+        deferVideoLabel = nil
+    }
+
+    private struct GuardHit {
+        let reason: String
+        let idleSeconds: Int?
+        let videoLabel: String?
+    }
+
+    private func applyDeferHit(_ hit: GuardHit) {
+        if deferReason != hit.reason { deferReason = hit.reason }
+        if deferIdleSeconds != hit.idleSeconds { deferIdleSeconds = hit.idleSeconds }
+        deferVideoLabel = hit.videoLabel
+    }
+
     private func cancelDeferDueToGuardDisabled() {
         phase = .near
         countdown = 0
-        deferReason = nil
+        clearDeferState()
         lostDuringAway.removeAll()
         controller?.log(.sys, "电脑活跃防误锁已关闭 → 取消本次暂缓（待下次离座按新策略生效）")
     }
 
-    /// 评估当前 Mac 是否满足活跃防误锁条件。命中时返回离散的可读原因，否则返回 nil。
-    private func evaluateActivityGuard() -> String? {
+    /// 评估当前 Mac 是否满足活跃防误锁条件。命中时返回离散原因与当前空闲秒数，否则返回 nil。
+    private func evaluateActivityGuard() -> GuardHit? {
         let s = settings
         guard s.guardActive, (s.guardInput || s.guardVideo) else { return nil }
         let status = activityDetector.currentActivity()
-        let inputHit = s.guardInput && (status.idleSeconds.map { $0 < TimeInterval(s.idleTimeout) } ?? false)
-        let videoApp = s.guardVideo ? status.videoApp : nil
-        let videoHit = videoApp != nil
-        switch (inputHit, videoHit) {
-        case (true, true):
-            if let app = videoApp, !app.isEmpty { return "键鼠活跃 · 正在播放视频（\(app)）" }
-            return "键鼠活跃 · 正在播放视频"
-        case (true, false):
-            return "检测到键鼠操作活跃"
-        case (false, true):
-            if let app = videoApp, !app.isEmpty { return "正在播放视频（\(app)）" }
-            return "正在播放视频"
-        case (false, false):
+        let idleSec: Int? = {
+            guard s.guardInput, let raw = status.idleSeconds, raw < TimeInterval(s.idleTimeout) else { return nil }
+            return max(0, Int(raw.rounded(.down)))
+        }()
+        let videoLabel: String? = {
+            guard s.guardVideo, let app = status.videoApp else { return nil }
+            return app.isEmpty ? "正在播放视频" : "正在播放视频（\(app)）"
+        }()
+        switch (idleSec, videoLabel) {
+        case (let idle?, let video?):
+            return GuardHit(reason: "键鼠活跃 · \(video)", idleSeconds: idle, videoLabel: video)
+        case (let idle?, nil):
+            return GuardHit(reason: "近期有键鼠操作", idleSeconds: idle, videoLabel: nil)
+        case (nil, let video?):
+            return GuardHit(reason: video, idleSeconds: nil, videoLabel: video)
+        case (nil, nil):
             return nil
         }
     }
@@ -302,7 +341,7 @@ public final class ProximityEngine {
     private func executeAway(kind: DeviceKind, prefix: String) {
         guard let controller else { return }
         phase = .away
-        deferReason = nil
+        clearDeferState()
         let lock = settings.autoLock
         controller.log(source(kind), "\(prefix) → 下发指令：断开物理屏" + (lock ? " + 锁屏" : ""))
         controller.performAwayAction(source: source(kind), lock: lock)
@@ -313,7 +352,7 @@ public final class ProximityEngine {
         guard let controller else { return }
         phase = .near
         returnStreak = 0
-        deferReason = nil
+        clearDeferState()
         lostDuringAway.removeAll()
         controller.log(source(kind), "\(name(kind)) RSSI 连续满足靠近阈值 → 下发指令：恢复物理屏信号")
         guard settings.automation else {

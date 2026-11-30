@@ -412,7 +412,7 @@ private fun AutoTab(vm: MainViewModel, link: LinkState) {
             if (prox.guardInput) {
                 Row2("无操作判定时长", "超时空闲后补发离座锁屏") {
                     Picker(
-                        listOf(15 to "15 秒", 30 to "30 秒", 60 to "60 秒", 120 to "2 分钟"),
+                        listOf(5 to "5 秒", 10 to "10 秒", 15 to "15 秒", 30 to "30 秒", 60 to "60 秒", 120 to "2 分钟"),
                         prox.idleTimeout,
                         enabled = on,
                     ) { vm.run(Command.Proximity(ProximityPatch(idleTimeout = it))) }

@@ -207,7 +207,9 @@ final class ProximityTests: XCTestCase {
         h.clock.advance(5)
 
         XCTAssertEqual(h.engine.phase, .deferred)
-        XCTAssertEqual(h.engine.deferReason, "检测到键鼠操作活跃")
+        XCTAssertEqual(h.engine.deferReason, "近期有键鼠操作")
+        XCTAssertEqual(h.engine.deferIdleSeconds, 2)
+        XCTAssertEqual(h.engine.deferDetailText, "距上次键鼠操作 2s（再静置 28s 后自动锁屏）")
         XCTAssertEqual(h.controller.externalOnlineCount, 2, "键鼠活跃时不应断开物理屏")
         XCTAssertEqual(h.controller.lockState, .none, "键鼠活跃时不应锁屏")
 
@@ -215,6 +217,8 @@ final class ProximityTests: XCTestCase {
         h.activity.status = ActivityStatus(idleSeconds: 29, videoApp: nil)
         h.clock.advance(10)
         XCTAssertEqual(h.engine.phase, .deferred)
+        XCTAssertEqual(h.engine.deferIdleSeconds, 29)
+        XCTAssertEqual(h.engine.deferDetailText, "距上次键鼠操作 29s（再静置 1s 后自动锁屏）")
         XCTAssertEqual(h.controller.lockState, .none)
 
         // 空闲达到判定时长后自动补发离座联动
@@ -222,6 +226,7 @@ final class ProximityTests: XCTestCase {
         h.clock.advance(1)
         XCTAssertEqual(h.engine.phase, .away)
         XCTAssertNil(h.engine.deferReason)
+        XCTAssertNil(h.engine.deferIdleSeconds)
         XCTAssertEqual(h.controller.externalOnlineCount, 0)
         XCTAssertEqual(h.controller.lockState, .app)
     }
@@ -266,7 +271,7 @@ final class ProximityTests: XCTestCase {
         h.activity.status = ActivityStatus(idleSeconds: 5, videoApp: nil)
         h.clock.advance(1)
         XCTAssertEqual(h.engine.phase, .deferred)
-        XCTAssertEqual(h.engine.deferReason, "检测到键鼠操作活跃")
+        XCTAssertEqual(h.engine.deferReason, "近期有键鼠操作")
 
         // 键鼠也空闲后 → 执行离座
         h.activity.status = ActivityStatus(idleSeconds: 35, videoApp: nil)
