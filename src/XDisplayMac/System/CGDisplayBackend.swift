@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import IOKit.pwr_mgt
 import XDisplayCore
 
 /// 基于 CoreGraphics 的物理显示器枚举与信号开关。
@@ -10,6 +11,9 @@ final class CGDisplayBackend: DisplayBackend {
     /// 由 xDisplay 自己创建的虚拟屏 ID，枚举物理屏时需排除。
     var excludedDisplayIDs: () -> Set<UInt32> = { [] }
 
+    /// 复用的用户活跃断言句柄：用于把系统从 DarkWake / 息屏态唤醒至 FullWake。
+    private var userActivityID: IOPMAssertionID = 0
+
     private typealias ConfigureEnabledFn = @convention(c) (CGDisplayConfigRef?, CGDirectDisplayID, Bool) -> CGError
 
     private static let configureEnabled: ConfigureEnabledFn? = {
@@ -17,13 +21,30 @@ final class CGDisplayBackend: DisplayBackend {
         return unsafeBitCast(sym, to: ConfigureEnabledFn.self)
     }()
 
+    /// macOS 在无物理屏输出时自动创建的无头占位虚拟屏（vendor='unkn', model='virt'）。
+    /// 它不是真实物理显示器，必须从物理屏枚举中排除，否则会误导「仍有物理屏在线」的保护逻辑。
+    static func isSyntheticFallbackDisplay(vendor: UInt32, model: UInt32) -> Bool {
+        vendor == 0x756E_6B6E && model == 0x7669_7274
+    }
+
+    deinit {
+        if userActivityID != 0 {
+            IOPMAssertionRelease(userActivityID)
+        }
+    }
+
     func enumerate() -> [PhysicalDisplay] {
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
         guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
         let excluded = excludedDisplayIDs()
-        return ids.prefix(Int(count)).filter { !excluded.contains($0) }.map(Self.describe)
+        return ids.prefix(Int(count))
+            .filter { id in
+                !excluded.contains(id)
+                    && !Self.isSyntheticFallbackDisplay(vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id))
+            }
+            .map(Self.describe)
     }
 
     /// 被断开的屏幕在系统里仍保留着型号等信息但处于离线状态；
@@ -38,21 +59,85 @@ final class CGDisplayBackend: DisplayBackend {
         guard let fn = Self.configureEnabled else {
             throw DisplayError.unsupported("系统未提供 CGSConfigureDisplayEnabled")
         }
-        var config: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&config) == .success else {
-            throw DisplayError.failed("无法开始显示配置事务")
+        if enabled {
+            // 在合盖断屏进入 DarkWake（Display is turned off）时，系统占位虚拟屏（unkn/virt）和挂机虚拟屏
+            // 仍可能报告 CGDisplayIsAsleep == 0，导致误判为“已唤醒”。
+            // 因此恢复物理屏前无条件声明本地用户活跃，确保触发 DarkWake → FullWake；
+            // 若当前没有任何物理屏在线，则等待 WindowServer 完成 Did Wake 再提交启用请求。
+            declareUserActivity()
+            if !hasOnlinePhysicalDisplay() {
+                Thread.sleep(forTimeInterval: 0.45)
+            }
         }
-        let err = fn(config, display.cgID, enabled)
-        guard err == .success else {
-            CGCancelDisplayConfiguration(config)
-            throw DisplayError.failed("系统拒绝\(enabled ? "恢复" : "断开")该显示器（错误码 \(err.rawValue)）")
-        }
-        guard CGCompleteDisplayConfiguration(config, .forSession) == .success else {
-            throw DisplayError.failed("应用显示配置失败")
+
+        do {
+            try applyEnabled(fn: fn, displayID: display.cgID, enabled: enabled)
+            if enabled {
+                try Self.verifyCameOnline(displayID: display.cgID, timeout: 1.0)
+            }
+        } catch {
+            guard enabled else { throw error }
+            // WindowServer 在 non-wake 态下会对 Enable 返回 .success 但延后丢弃 hotplug，
+            // 通过 verifyCameOnline 兜住后再次声明活跃并等待唤醒完成，补试一次。
+            declareUserActivity()
+            Thread.sleep(forTimeInterval: 0.6)
+            try applyEnabled(fn: fn, displayID: display.cgID, enabled: true)
+            try Self.verifyCameOnline(displayID: display.cgID, timeout: 1.2)
         }
     }
 
     // MARK: -
+
+    private func applyEnabled(fn: ConfigureEnabledFn, displayID: CGDirectDisplayID, enabled: Bool) throws {
+        var config: CGDisplayConfigRef?
+        let beginErr = CGBeginDisplayConfiguration(&config)
+        guard beginErr == .success else {
+            throw DisplayError.failed("无法开始显示配置事务（错误码 \(beginErr.rawValue)）")
+        }
+        let err = fn(config, displayID, enabled)
+        guard err == .success else {
+            CGCancelDisplayConfiguration(config)
+            throw DisplayError.failed("系统拒绝\(enabled ? "恢复" : "断开")该显示器（错误码 \(err.rawValue)）")
+        }
+        let completeErr = CGCompleteDisplayConfiguration(config, .forSession)
+        guard completeErr == .success else {
+            throw DisplayError.failed("应用显示配置失败（错误码 \(completeErr.rawValue)）")
+        }
+    }
+
+    private func declareUserActivity() {
+        _ = IOPMAssertionDeclareUserActivity(
+            "xDisplay wake display" as CFString,
+            kIOPMUserActiveLocal,
+            &userActivityID
+        )
+    }
+
+    private func hasOnlinePhysicalDisplay() -> Bool {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return false }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return false }
+        let excluded = excludedDisplayIDs()
+        return ids.prefix(Int(count)).contains { id in
+            !excluded.contains(id)
+                && !Self.isSyntheticFallbackDisplay(vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id))
+                && CGDisplayIsAsleep(id) == 0
+        }
+    }
+
+    /// 校验物理显示器确实已在 CoreGraphics 中上线。
+    /// macOS WindowServer 在 DarkWake / non-wake 态下对 `CGSConfigureDisplayEnabled(..., true)`
+    /// 可能返回 `kCGErrorSuccess` 却丢弃热插拔，如果不校验上线状态，上层会误以为恢复成功并抹掉断开记录。
+    private static func verifyCameOnline(displayID: CGDirectDisplayID, timeout: TimeInterval) throws {
+        if CGDisplayIsOnline(displayID) != 0 { return }
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+            if CGDisplayIsOnline(displayID) != 0 { return }
+        }
+        throw DisplayError.failed("显示器暂未上线（系统可能仍在唤醒或锁屏中）")
+    }
 
     private static func describe(_ id: CGDirectDisplayID) -> PhysicalDisplay {
         let builtin = CGDisplayIsBuiltin(id) != 0

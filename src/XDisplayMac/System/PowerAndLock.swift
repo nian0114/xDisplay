@@ -2,20 +2,30 @@ import Foundation
 import IOKit.pwr_mgt
 import XDisplayCore
 
-/// 防休眠：创建 PreventUserIdleSystemSleep 电源断言。
+/// 防休眠：优先创建 PreventSystemSleep 电源断言，不可用时回退到 PreventUserIdleSystemSleep。
 ///
-/// 注意：该断言阻止的是「空闲睡眠」。合盖睡眠由硬件触发，只有在已接入外接显示器与电源的「合盖模式」下才不会睡眠。
+/// 使用 PreventSystemSleep 可在「合盖 + 接电源 + 断开全部物理外接屏」的挂机场景下阻止系统直接进入合盖睡眠（Clamshell Sleep），
+/// 避免设备落入 DarkWake 导致无法通过近场或远程点亮外接显示器。
 final class IOKitPowerBackend: PowerBackend {
     private var assertionID: IOPMAssertionID = 0
 
     func acquire(reason: String) throws {
         guard assertionID == 0 else { return }
-        let result = IOPMAssertionCreateWithName(
-            kIOPMAssertPreventUserIdleSystemSleep as CFString,
+        var result = IOPMAssertionCreateWithName(
+            kIOPMAssertionTypePreventSystemSleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
             reason as CFString,
             &assertionID
         )
+        if result != kIOReturnSuccess {
+            assertionID = 0
+            result = IOPMAssertionCreateWithName(
+                kIOPMAssertPreventUserIdleSystemSleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                reason as CFString,
+                &assertionID
+            )
+        }
         guard result == kIOReturnSuccess else {
             assertionID = 0
             throw DisplayError.failed("IOPMAssertionCreate 失败（\(result)）")

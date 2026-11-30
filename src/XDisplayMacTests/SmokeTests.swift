@@ -46,4 +46,10 @@ final class SmokeTests: XCTestCase {
             "Safari"
         )
     }
+
+    func testSyntheticFallbackDisplayFilter() {
+        XCTAssertTrue(CGDisplayBackend.isSyntheticFallbackDisplay(vendor: 0x756E_6B6E, model: 0x7669_7274))
+        XCTAssertFalse(CGDisplayBackend.isSyntheticFallbackDisplay(vendor: 0x10AC, model: 0x413A))
+        XCTAssertFalse(CGDisplayBackend.isSyntheticFallbackDisplay(vendor: 0x7878, model: 0x0001))
+    }
 }

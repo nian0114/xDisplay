@@ -123,6 +123,13 @@ final class AppEnvironment {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.controller.refreshDisplays() }
         }
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.controller.retryPendingRestores(reason: "屏幕唤醒") }
+        }
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.controller.retryPendingRestores(reason: "系统唤醒") }
+        }
     }
 
     // MARK: - 运行形态
