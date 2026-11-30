@@ -6,6 +6,43 @@
 
 ---
 
+## 界面预览
+
+### macOS 端
+
+| 显示器总览（物理屏信号 & 虚拟屏） | 场景与快捷键（支持近场离座 / 回座绑定） |
+| :---: | :---: |
+| ![macOS 显示器总览](docs/screenshots/mac-displays.png) | ![macOS 场景与快捷键](docs/screenshots/mac-scenes.png) |
+
+<details>
+<summary>查看更多 macOS 界面（系统偏好 & 权限透明提示）</summary>
+<br />
+<p align="center">
+  <img src="docs/screenshots/mac-settings.png" alt="macOS 系统偏好" width="760" />
+</p>
+</details>
+
+### Android 配套端
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/android-control.png" alt="Android 状态遥控" width="260" /><br />
+      <sub><b>状态遥控</b>：外接屏开关、防休眠、应用锁与虚拟屏</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/android-proximity.png" alt="Android 近场自动化" width="260" /><br />
+      <sub><b>近场自动化</b>：离座/回座自定义场景与 RSSI 阈值</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/android-devices.png" alt="Android 设备与通道" width="260" /><br />
+      <sub><b>设备与通道</b>：局域网优先自动容灾 / 强制 BLE</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 核心功能
 
 ### 显示器与虚拟屏
