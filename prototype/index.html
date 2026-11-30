@@ -1801,6 +1801,8 @@ const DEFAULTS = () => ({
     priority: 'watch', // 'watch' | 'phone' | 'any'
     automation: true,
     autoLock: true,
+    awayAction: 'default',   // 'default' | 'scene:<id>'
+    returnAction: 'default', // 'default' | 'none' | 'scene:<id>'
     threshold: -60,
     debounce: 5,
     guardActive: true,      // 电脑活跃防误锁总开关（默认开启，允许关闭）
@@ -2197,8 +2199,17 @@ function deleteCustomScene(id) {
   if (idx === -1) return;
   const [removed] = S.scenes.splice(idx, 1);
   if (S.recording === id) S.recording = null;
-  log('mac', `删除自定义场景「${removed.name}」`);
-  toast(`已删除场景「${removed.name}」`);
+  let fallback = false;
+  if (S.ble.awayAction === 'scene:' + id) {
+    S.ble.awayAction = 'default';
+    fallback = true;
+  }
+  if (S.ble.returnAction === 'scene:' + id) {
+    S.ble.returnAction = 'default';
+    fallback = true;
+  }
+  log('mac', `删除自定义场景「${removed.name}」` + (fallback ? '（已绑定的近场动作自动回退为默认动作）' : ''));
+  toast(fallback ? `已删除「${removed.name}」，绑定的近场动作已恢复默认` : `已删除场景「${removed.name}」`);
   render();
 }
 
@@ -2263,10 +2274,47 @@ function deferReasonText(reason) {
   return '本机活跃中';
 }
 
+function resolveProximityScene(actionValue) {
+  if (!actionValue || !actionValue.startsWith('scene:')) return null;
+  const id = actionValue.slice(6);
+  return S.scenes.find(x => x.id === id) || null;
+}
+
+function proximityActionLabel(actionValue, kind) {
+  if (actionValue === 'none') return '不执行动作（仅更新在座状态）';
+  const sc = resolveProximityScene(actionValue);
+  if (sc) return `场景：${sc.name}`;
+  return kind === 'away' ? '默认（断开外接屏 + 按开关锁屏）' : '默认（恢复外接屏 + 解除应用锁）';
+}
+
+function proximityActionOptions(selected, kind) {
+  const defLabel = kind === 'away' ? '默认（断外接屏 + 锁屏）' : '默认（恢复外接屏 + 解应用锁）';
+  let html = `<option value="default" ${selected === 'default' ? 'selected' : ''}>${defLabel}</option>`;
+  for (const sc of S.scenes) {
+    const val = 'scene:' + sc.id;
+    html += `<option value="${esc(val)}" ${selected === val ? 'selected' : ''}>场景：${esc(sc.name)}</option>`;
+  }
+  if (kind === 'return') {
+    html += `<option value="none" ${selected === 'none' ? 'selected' : ''}>不执行动作（仅更新状态）</option>`;
+  }
+  return html;
+}
+
 function executeAwayAction(dev, devName, prefixLog) {
   S.ble.phase = 'away';
   S.ble.deferReason = null;
   S.ble.idleCountdown = 0;
+  const sc = resolveProximityScene(S.ble.awayAction);
+  if (sc) {
+    if (S.sceneRun) {
+      log(dev, `${prefixLog} → 已有场景执行中，跳过离座场景「${sc.name}」`);
+      return;
+    }
+    log(dev, `${prefixLog} → 触发离座场景「${sc.name}」`);
+    toast(`${devName} 离座联动：执行场景「${sc.name}」`);
+    runScene(sc.id, dev);
+    return;
+  }
   log(dev, `${prefixLog} → 下发指令：断开物理屏` + (S.ble.autoLock ? ' + 锁屏' : ''));
   setAllExternal(false, dev);
   if (S.ble.autoLock) lock(dev);
@@ -2455,14 +2503,30 @@ function simReturn() {
     if (ok >= 3) {
       clearInterval(timers.rssi);
       S.ble.phase = 'near';
-      log(dev, `${devName} RSSI 连续满足靠近阈值 → 下发指令：恢复物理屏信号`);
-      setAllExternal(true, dev);
-      if (S.lockState === 'app') {
-        unlockAppLock('ble');
-      } else if (S.lockState === 'system') {
-        toast(`${devName} 回座联动：物理屏已恢复，系统锁屏界面已点亮`);
+      if (S.ble.returnAction === 'none') {
+        log(dev, `${devName} RSSI 连续满足靠近阈值 → 已更新为在座（回座动作为不执行）`);
+        toast(`${devName} 已回座（未配置自动回座动作）`);
       } else {
-        toast(`${devName} 回座联动：物理屏已恢复`);
+        const sc = resolveProximityScene(S.ble.returnAction);
+        if (sc) {
+          if (S.sceneRun) {
+            log(dev, `${devName} 回座 → 已有场景执行中，跳过回座场景「${sc.name}」`);
+          } else {
+            log(dev, `${devName} RSSI 连续满足靠近阈值 → 触发回座场景「${sc.name}」`);
+            toast(`${devName} 回座联动：执行场景「${sc.name}」`);
+            runScene(sc.id, dev);
+          }
+        } else {
+          log(dev, `${devName} RSSI 连续满足靠近阈值 → 下发指令：恢复物理屏信号`);
+          setAllExternal(true, dev);
+          if (S.lockState === 'app') {
+            unlockAppLock('ble');
+          } else if (S.lockState === 'system') {
+            toast(`${devName} 回座联动：物理屏已恢复，系统锁屏界面已点亮`);
+          } else {
+            toast(`${devName} 回座联动：物理屏已恢复`);
+          }
+        }
       }
     }
     render();
@@ -2769,7 +2833,7 @@ function viewScenes() {
         <div class="row">
           <div class="scene-icon-box ${sc.tone === 'warm' ? 'warm' : ''}">${(SVG[sc.iconKey] || SVG.sliders)(16)}</div>
           <div class="grow">
-            <div class="dname">${esc(sc.name)} ${sc.custom ? '<span class="tag blue">自定义</span>' : '<span class="tag off">内置</span>'}</div>
+            <div class="dname">${esc(sc.name)} ${sc.custom ? '<span class="tag blue">自定义</span>' : '<span class="tag off">内置</span>'}${S.ble.awayAction === 'scene:' + sc.id ? ' <span class="tag orange">近场离座</span>' : ''}${S.ble.returnAction === 'scene:' + sc.id ? ' <span class="tag on">近场回座</span>' : ''}</div>
             <div class="dmeta">${stepLabels.length} 个原子动作 · 顺序执行</div>
           </div>
           <button class="btn sm primary" data-action="scene" data-id="${sc.id}" ${S.sceneRun ? 'disabled' : ''}>${run ? '执行中…' : `${SVG.play(10)}<span>执行</span>`}</button>
@@ -2813,6 +2877,9 @@ function viewScenes() {
 
 function viewMobile() {
   const b = S.ble;
+  const anySensor = b.watchConnected || b.phoneConnected;
+  const awayScene = resolveProximityScene(b.awayAction);
+  const returnScene = resolveProximityScene(b.returnAction);
   const phaseTag =
     b.phase === 'leaving'
       ? { text: `防抖 ${b.countdown}s`, cls: 'orange' }
@@ -2822,7 +2889,9 @@ function viewMobile() {
       ? { text: '已离座', cls: 'red' }
       : b.phase === 'returning'
       ? { text: '回座校验中', cls: 'orange' }
-      : { text: '在座', cls: 'on' };
+      : anySensor
+      ? { text: '在座', cls: 'on' }
+      : { text: '等待蓝牙连接', cls: 'off' };
   const phaseSub =
     b.phase === 'deferred'
       ? `设备已断开 · ${deferReasonText(b.deferReason)}，已暂缓断屏与锁屏`
@@ -2894,15 +2963,52 @@ function viewMobile() {
         </select>
       </div>
       <div class="set-row">
+        <div class="grow">
+          <div class="set-name">离开时执行 <span class="tag blue" style="margin-left:4px">v1.6 自选场景</span></div>
+          <div class="set-sub">${
+            awayScene
+              ? `已绑定场景「${esc(awayScene.name)}」，是否锁屏与断屏由该场景编排决定`
+              : '默认断开全部外接屏并按下方开关决定是否锁屏，也可直接选择任意内置或自定义场景'
+          }</div>
+        </div>
+        <select data-action="ble-away-action" style="max-width:210px">
+          ${proximityActionOptions(b.awayAction, 'away')}
+        </select>
+      </div>
+      ${
+        b.awayAction === 'default'
+          ? `
+      <div class="set-row">
         <div class="grow"><div class="set-name">离开时自动锁屏</div><div class="set-sub">按「系统偏好」中的默认锁屏方式执行</div></div>
         <button class="sw ${b.autoLock ? 'on' : ''}" data-action="ble-lock-toggle"></button>
+      </div>`
+          : ''
+      }
+      <div class="set-row">
+        <div class="grow">
+          <div class="set-name">回座时执行 <span class="tag blue" style="margin-left:4px">v1.6 自选场景</span></div>
+          <div class="set-sub">${
+            b.returnAction === 'none'
+              ? '回到工位后仅更新状态，不自动亮屏或执行场景'
+              : returnScene
+              ? `已绑定场景「${esc(returnScene.name)}」，RSSI 连续 3 次达标后自动执行`
+              : '默认恢复全部外接屏并免密解除应用锁，也可绑定恢复场景或设为不执行'
+          }</div>
+        </div>
+        <select data-action="ble-return-action" style="max-width:210px">
+          ${proximityActionOptions(b.returnAction, 'return')}
+        </select>
       </div>
       <div class="set-row">
         <div class="grow"><div class="set-name">Apple Watch 独立贴身近场</div><div class="set-sub">不依赖手机，手表自己通过蓝牙感知离开与靠近</div></div>
         <button class="sw ${b.watchProximity ? 'on' : ''}" data-action="watch-prox-toggle"></button>
       </div>
       <div class="set-row">
-        <div class="grow"><div class="set-name">离开防抖</div><div class="set-sub">断开后在该时间内重新连接则不触发联动，避免短暂信号抖动误锁屏</div></div>
+        <div class="grow"><div class="set-name">靠近阈值：${b.threshold} dBm</div><div class="set-sub">高于 ${b.threshold} dBm（连续 3 次）判定回座；低于 ${b.threshold - 10} dBm 或蓝牙断开判定离开</div></div>
+        <input type="range" min="-85" max="-40" step="5" value="${b.threshold}" data-action="ble-threshold" style="width:140px">
+      </div>
+      <div class="set-row">
+        <div class="grow"><div class="set-name">离开防抖</div><div class="set-sub">断开或弱信号持续该时间后触发离座动作，期间恢复近场则取消</div></div>
         <select data-action="ble-debounce">
           ${[5, 15, 30, 60].map(v => `<option value="${v}" ${b.debounce === v ? 'selected' : ''}>${v} 秒</option>`).join('')}
         </select>
@@ -3182,13 +3288,30 @@ function phAuto() {
         </select>
       </div>
       <div class="ph-row">
+        <div class="grow"><div class="nm">离开时执行</div><div class="mt">${esc(proximityActionLabel(b.awayAction, 'away'))}</div></div>
+        <select data-action="ble-away-action" data-src="phone" style="font-size:11px;padding:3px 6px;max-width:128px">
+          ${proximityActionOptions(b.awayAction, 'away')}
+        </select>
+      </div>
+      ${
+        b.awayAction === 'default'
+          ? `
+      <div class="ph-row">
         <div class="grow"><div class="nm">离开时自动锁屏</div><div class="mt">策略：${S.settings.lockMode === 'app' ? 'xDisplay 应用锁（回座免密）' : 'macOS 系统锁'}</div></div>
         <button class="sw ${b.autoLock ? 'on' : ''}" data-action="ble-lock-toggle"></button>
+      </div>`
+          : ''
+      }
+      <div class="ph-row">
+        <div class="grow"><div class="nm">回座时执行</div><div class="mt">${esc(proximityActionLabel(b.returnAction, 'return'))}</div></div>
+        <select data-action="ble-return-action" data-src="phone" style="font-size:11px;padding:3px 6px;max-width:128px">
+          ${proximityActionOptions(b.returnAction, 'return')}
+        </select>
       </div>
     </div>
     <div class="ph-sec">触发规则</div>
     <div class="ph-card padded">
-      <div style="font-size:12px;font-weight:600;margin-bottom:4px">靠近阈值：${b.threshold} dBm（${b.threshold >= -55 ? '近' : b.threshold >= -70 ? '中' : '远'}）</div>
+      <div style="font-size:12px;font-weight:600;margin-bottom:4px">靠近阈值：${b.threshold} dBm（${b.threshold >= -55 ? '近' : b.threshold >= -70 ? '中' : '远'} · 低于 ${b.threshold - 10} dBm 离开）</div>
       <input type="range" min="-85" max="-40" step="5" value="${b.threshold}" data-action="ble-threshold">
       <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--txt2)"><span>远 -85</span><span>中 -60</span><span>近 -40</span></div>
       <div class="ph-row" style="margin-top:6px">
@@ -3859,6 +3982,14 @@ document.addEventListener('change', e => {
     S.ble.debounce = parseInt(el.value, 10);
     log(el.dataset.src || 'mac', `离开防抖延迟 → ${el.value}s`);
     render();
+  } else if (a === 'ble-away-action') {
+    S.ble.awayAction = el.value;
+    log(el.dataset.src || 'mac', `近场离座动作 → ${proximityActionLabel(el.value, 'away')}`);
+    render();
+  } else if (a === 'ble-return-action') {
+    S.ble.returnAction = el.value;
+    log(el.dataset.src || 'mac', `近场回座动作 → ${proximityActionLabel(el.value, 'return')}`);
+    render();
   } else if (a === 'guard-idle-timeout') {
     S.ble.idleTimeout = parseInt(el.value, 10);
     if (S.simActivity.inputActive) S.ble.idleCountdown = S.ble.idleTimeout;
@@ -3871,7 +4002,7 @@ document.addEventListener('input', e => {
   const el = e.target.closest('[data-action="ble-threshold"]');
   if (el) {
     S.ble.threshold = parseInt(el.value, 10);
-    renderPhone();
+    render();
   }
 });
 
