@@ -9,7 +9,13 @@
 ## 功能演示
 
 <p align="center">
-  <img src="docs/demo/xdisplay-preview.webp" alt="xDisplay 功能演示：双屏亮灭控制、4K 虚拟屏跑 Computer Use、防窥应用锁与蓝牙无感解锁" width="880" />
+  <a href="docs/demo/xdisplay-demo-1080p.mp4">
+    <img src="docs/demo/xdisplay-preview.webp" alt="xDisplay 功能演示：双屏亮灭控制、4K 虚拟屏跑 Computer Use、防窥应用锁与蓝牙无感解锁" width="880" />
+  </a>
+  <br />
+  <sub>
+    ▶ <a href="docs/demo/xdisplay-demo-1080p.mp4"><b>点击观看 1080p 60fps 高清完整版演示视频（MP4 · 8 MB）</b></a>
+  </sub>
 </p>
 
 > **典型使用场景**
