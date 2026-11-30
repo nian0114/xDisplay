@@ -57,12 +57,14 @@
       "prox" : {
         "autoLock" : true,
         "automation" : false,
+        "awayAction" : "scene:away",
         "debounce" : 10,
         "guardActive" : true,
         "guardInput" : true,
         "guardVideo" : false,
         "idleTimeout" : 45,
         "priority" : "phone",
+        "returnAction" : "none",
         "threshold" : -70,
         "watchProximity" : false
       }
@@ -196,6 +198,7 @@
       "prox" : {
         "autoLock" : false,
         "automation" : true,
+        "awayAction" : "scene:away",
         "countdown" : 3,
         "debounce" : 5,
         "guardActive" : true,
@@ -204,6 +207,7 @@
         "idleTimeout" : 30,
         "phase" : "leaving",
         "priority" : "watch",
+        "returnAction" : "scene:back",
         "sensors" : [
           {
             "connected" : true,
@@ -269,6 +273,7 @@
       "prox" : {
         "autoLock" : true,
         "automation" : false,
+        "awayAction" : "default",
         "countdown" : 0,
         "debounce" : 60,
         "deferReason" : "正在播放视频（Google Chrome）",
@@ -278,6 +283,7 @@
         "idleTimeout" : 60,
         "phase" : "deferred",
         "priority" : "any",
+        "returnAction" : "none",
         "sensors" : [
 
         ],

@@ -133,6 +133,14 @@ public final class XDisplayController {
                 scenes = restored + saved.scenes.filter(\.custom)
                 needsSave = true   // 等全部状态载入后再保存，升级到新格式
             }
+            if let sid = ProximitySettings.sceneID(from: proximity.awayAction), scene(id: sid) == nil {
+                proximity.awayAction = ProximitySettings.defaultAction
+                needsSave = true
+            }
+            if let sid = ProximitySettings.sceneID(from: proximity.returnAction), scene(id: sid) == nil {
+                proximity.returnAction = ProximitySettings.defaultAction
+                needsSave = true
+            }
             virtuals = saved.virtuals
             savedOffIDs = Set(saved.disabledDisplays.map(\.id))
             restorePersistedDisabledDisplays(saved.disabledDisplays)
@@ -626,10 +634,21 @@ public final class XDisplayController {
     public func deleteScene(id: String) {
         guard sceneRun == nil, let idx = scenes.firstIndex(where: { $0.id == id }) else { return }
         let removed = scenes.remove(at: idx)
-        log(.mac, "删除场景「\(removed.name)」")
-        toast("已删除场景「\(removed.name)」")
+        let token = ProximitySettings.sceneAction(id)
+        var resetBound = false
+        if proximity.awayAction == token {
+            proximity.awayAction = ProximitySettings.defaultAction
+            resetBound = true
+        }
+        if proximity.returnAction == token {
+            proximity.returnAction = ProximitySettings.defaultAction
+            resetBound = true
+        }
+        log(.mac, "删除场景「\(removed.name)」" + (resetBound ? "（绑定的近场动作已自动恢复默认）" : ""))
+        toast(resetBound ? "已删除「\(removed.name)」，绑定的近场动作已恢复默认" : "已删除场景「\(removed.name)」")
         persist()
         onScenesChanged?()
+        if resetBound { onProximityChanged?(proximity) }
     }
 
     /// 已被删除的默认场景。

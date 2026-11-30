@@ -342,6 +342,19 @@ public final class ProximityEngine {
         guard let controller else { return }
         phase = .away
         clearDeferState()
+        if let sceneID = ProximitySettings.sceneID(from: settings.awayAction) {
+            if let scene = controller.scene(id: sceneID) {
+                if controller.sceneRun != nil {
+                    controller.log(source(kind), "\(prefix) → 已有场景执行中，跳过离座场景「\(scene.name)」")
+                    return
+                }
+                controller.log(source(kind), "\(prefix) → 触发离座场景「\(scene.name)」")
+                controller.toast("\(name(kind)) 离座联动：执行场景「\(scene.name)」")
+                Task { await controller.runScene(id: scene.id, source: source(kind)) }
+                return
+            }
+            controller.log(.sys, "绑定的离座场景已不存在，已回退默认离座动作")
+        }
         let lock = settings.autoLock
         controller.log(source(kind), "\(prefix) → 下发指令：断开物理屏" + (lock ? " + 锁屏" : ""))
         controller.performAwayAction(source: source(kind), lock: lock)
@@ -354,11 +367,29 @@ public final class ProximityEngine {
         returnStreak = 0
         clearDeferState()
         lostDuringAway.removeAll()
-        controller.log(source(kind), "\(name(kind)) RSSI 连续满足靠近阈值 → 下发指令：恢复物理屏信号")
         guard settings.automation else {
             controller.log(.ble, "近场自动化已暂停，仅更新状态，不恢复显示")
             return
         }
+        if settings.returnAction == ProximitySettings.noneAction {
+            controller.log(source(kind), "\(name(kind)) RSSI 连续满足靠近阈值 → 已更新为在座（未配置回座动作）")
+            controller.toast("\(name(kind)) 已回座（未配置自动动作）")
+            return
+        }
+        if let sceneID = ProximitySettings.sceneID(from: settings.returnAction) {
+            if let scene = controller.scene(id: sceneID) {
+                if controller.sceneRun != nil {
+                    controller.log(source(kind), "\(name(kind)) 回座 → 已有场景执行中，跳过回座场景「\(scene.name)」")
+                    return
+                }
+                controller.log(source(kind), "\(name(kind)) RSSI 连续满足靠近阈值 → 触发回座场景「\(scene.name)」")
+                controller.toast("\(name(kind)) 回座联动：执行场景「\(scene.name)」")
+                Task { await controller.runScene(id: scene.id, source: source(kind)) }
+                return
+            }
+            controller.log(.sys, "绑定的回座场景已不存在，已回退默认回座动作")
+        }
+        controller.log(source(kind), "\(name(kind)) RSSI 连续满足靠近阈值 → 下发指令：恢复物理屏信号")
         let wasAppLocked = controller.lockState == .app
         let wasSystemLocked = controller.lockState == .system
         controller.performReturnAction(source: source(kind))

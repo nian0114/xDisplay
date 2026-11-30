@@ -281,6 +281,18 @@ public final class RemoteHub: TransportDelegate {
             if let t = p.threshold, !(-100...(-30)).contains(t) { return .fail("bad_request", "阈值需在 -100 到 -30 dBm 之间") }
             if let d = p.debounce, !(1...60).contains(d) { return .fail("bad_request", "防抖需在 1 到 60 秒之间") }
             if let idle = p.idleTimeout, !(5...300).contains(idle) { return .fail("bad_request", "无操作判定时长需在 5 到 300 秒之间") }
+            if let away = p.awayAction {
+                if away != ProximitySettings.defaultAction {
+                    guard let sid = ProximitySettings.sceneID(from: away) else { return .fail("bad_request", "无效的离座动作") }
+                    guard controller.scene(id: sid) != nil else { return .fail("not_found", "指定的离座场景不存在") }
+                }
+            }
+            if let ret = p.returnAction {
+                if ret != ProximitySettings.defaultAction && ret != ProximitySettings.noneAction {
+                    guard let sid = ProximitySettings.sceneID(from: ret) else { return .fail("bad_request", "无效的回座动作") }
+                    guard controller.scene(id: sid) != nil else { return .fail("not_found", "指定的回座场景不存在") }
+                }
+            }
             controller.updateProximity { s in
                 if let v = p.automation { s.automation = v }
                 if let v = p.autoLock { s.autoLock = v }
@@ -292,6 +304,8 @@ public final class RemoteHub: TransportDelegate {
                 if let v = p.guardInput { s.guardInput = v }
                 if let v = p.guardVideo { s.guardVideo = v }
                 if let v = p.idleTimeout { s.idleTimeout = v }
+                if let v = p.awayAction { s.awayAction = v }
+                if let v = p.returnAction { s.returnAction = v }
             }
             return .success
         }
@@ -399,7 +413,7 @@ public final class RemoteHub: TransportDelegate {
                 automation: p.automation, autoLock: p.autoLock, watchProximity: p.watchProximity,
                 priority: p.priority.rawValue, threshold: p.threshold, debounce: p.debounce,
                 guardActive: p.guardActive, guardInput: p.guardInput, guardVideo: p.guardVideo,
-                idleTimeout: p.idleTimeout,
+                idleTimeout: p.idleTimeout, awayAction: p.awayAction, returnAction: p.returnAction,
                 phase: engine.phase.rawValue, countdown: engine.countdown, deferReason: engine.deferReason,
                 sensors: [DeviceKind.watch, .phone].map {
                     .init(kind: $0.rawValue, connected: engine.sensors[$0]?.connected ?? false, rssi: engine.sensors[$0]?.rssi)

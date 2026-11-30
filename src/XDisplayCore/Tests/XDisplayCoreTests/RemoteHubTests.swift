@@ -197,17 +197,25 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(try d.command(.proximity(ProximityPatch(priority: "x")))?.code, "bad_request")
         XCTAssertEqual(try d.command(.proximity(ProximityPatch(idleTimeout: 4)))?.code, "bad_request")
         XCTAssertEqual(try d.command(.proximity(ProximityPatch(idleTimeout: 301)))?.code, "bad_request")
+        XCTAssertEqual(try d.command(.proximity(ProximityPatch(awayAction: "none")))?.code, "bad_request")
+        XCTAssertEqual(try d.command(.proximity(ProximityPatch(awayAction: "scene:missing")))?.code, "not_found")
+        XCTAssertEqual(try d.command(.proximity(ProximityPatch(returnAction: "weird")))?.code, "bad_request")
+        XCTAssertEqual(try d.command(.proximity(ProximityPatch(returnAction: "scene:missing")))?.code, "not_found")
         XCTAssertEqual(try d.command(.proximity(ProximityPatch(automation: false, priority: "phone", threshold: -70, debounce: 8,
-                                                               guardActive: true, guardInput: false, guardVideo: true, idleTimeout: 60)))?.ok, true)
+                                                               guardActive: true, guardInput: false, guardVideo: true, idleTimeout: 60,
+                                                               awayAction: "scene:away", returnAction: "none")))?.ok, true)
         let p = h.controller.proximity
         XCTAssertEqual([p.automation, p.priority == .phone, p.threshold == -70, p.debounce == 8,
-                        p.guardActive, p.guardInput, p.guardVideo, p.idleTimeout == 60],
-                       [false, true, true, true, true, false, true, true])
+                        p.guardActive, p.guardInput, p.guardVideo, p.idleTimeout == 60,
+                        p.awayAction == "scene:away", p.returnAction == "none"],
+                       [false, true, true, true, true, false, true, true, true, true])
         let snap = h.hub.snapshot(rev: 1)
         XCTAssertEqual(snap.prox.guardActive, true)
         XCTAssertEqual(snap.prox.guardInput, false)
         XCTAssertEqual(snap.prox.guardVideo, true)
         XCTAssertEqual(snap.prox.idleTimeout, 60)
+        XCTAssertEqual(snap.prox.awayAction, "scene:away")
+        XCTAssertEqual(snap.prox.returnAction, "none")
     }
 
     func testSnapshotCarriesDeferredPhaseAndReason() {

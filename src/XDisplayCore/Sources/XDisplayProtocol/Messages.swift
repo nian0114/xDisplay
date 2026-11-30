@@ -70,14 +70,18 @@ public struct ProximityPatch: Codable, Equatable, Sendable {
     public var guardVideo: Bool?
     /// 键鼠无操作判定时长（秒，5…300）
     public var idleTimeout: Int?
+    /// 离开时执行：`"default"` 或 `"scene:<id>"`
+    public var awayAction: String?
+    /// 回座时执行：`"default"`、`"none"` 或 `"scene:<id>"`
+    public var returnAction: String?
     public init(automation: Bool? = nil, autoLock: Bool? = nil, watchProximity: Bool? = nil,
                 priority: String? = nil, threshold: Int? = nil, debounce: Int? = nil,
                 guardActive: Bool? = nil, guardInput: Bool? = nil, guardVideo: Bool? = nil,
-                idleTimeout: Int? = nil) {
+                idleTimeout: Int? = nil, awayAction: String? = nil, returnAction: String? = nil) {
         self.automation = automation; self.autoLock = autoLock; self.watchProximity = watchProximity
         self.priority = priority; self.threshold = threshold; self.debounce = debounce
         self.guardActive = guardActive; self.guardInput = guardInput; self.guardVideo = guardVideo
-        self.idleTimeout = idleTimeout
+        self.idleTimeout = idleTimeout; self.awayAction = awayAction; self.returnAction = returnAction
     }
 }
 
@@ -227,6 +231,10 @@ public struct StateSnapshot: Codable, Equatable, Sendable {
         public var threshold: Int, debounce: Int
         public var guardActive: Bool, guardInput: Bool, guardVideo: Bool
         public var idleTimeout: Int
+        /// 离开时执行：`"default"` 或 `"scene:<id>"`
+        public var awayAction: String
+        /// 回座时执行：`"default"`、`"none"` 或 `"scene:<id>"`
+        public var returnAction: String
         /// near / leaving / deferred / away / returning
         public var phase: String
         public var countdown: Int
@@ -235,12 +243,13 @@ public struct StateSnapshot: Codable, Equatable, Sendable {
         public var sensors: [Sensor]
         public init(automation: Bool, autoLock: Bool, watchProximity: Bool, priority: String, threshold: Int,
                     debounce: Int, guardActive: Bool = true, guardInput: Bool = true, guardVideo: Bool = true,
-                    idleTimeout: Int = 30, phase: String, countdown: Int, deferReason: String? = nil,
+                    idleTimeout: Int = 30, awayAction: String = "default", returnAction: String = "default",
+                    phase: String, countdown: Int, deferReason: String? = nil,
                     sensors: [Sensor]) {
             self.automation = automation; self.autoLock = autoLock; self.watchProximity = watchProximity
             self.priority = priority; self.threshold = threshold; self.debounce = debounce
             self.guardActive = guardActive; self.guardInput = guardInput; self.guardVideo = guardVideo
-            self.idleTimeout = idleTimeout
+            self.idleTimeout = idleTimeout; self.awayAction = awayAction; self.returnAction = returnAction
             self.phase = phase; self.countdown = countdown; self.deferReason = deferReason; self.sensors = sensors
         }
 
@@ -256,6 +265,8 @@ public struct StateSnapshot: Codable, Equatable, Sendable {
             guardInput = try c.decodeIfPresent(Bool.self, forKey: .guardInput) ?? true
             guardVideo = try c.decodeIfPresent(Bool.self, forKey: .guardVideo) ?? true
             idleTimeout = try c.decodeIfPresent(Int.self, forKey: .idleTimeout) ?? 30
+            awayAction = try c.decodeIfPresent(String.self, forKey: .awayAction) ?? "default"
+            returnAction = try c.decodeIfPresent(String.self, forKey: .returnAction) ?? "default"
             phase = try c.decode(String.self, forKey: .phase)
             countdown = try c.decode(Int.self, forKey: .countdown)
             deferReason = try c.decodeIfPresent(String.self, forKey: .deferReason)

@@ -477,5 +477,83 @@ final class ProximityTests: XCTestCase {
         h.engine.report(sensor: .phone, rssi: -91)
         XCTAssertEqual(h.engine.phase, .near, "手表仍在近场时应忽略手机信号变弱")
     }
+
+    // MARK: - 自定义离座 / 回座场景绑定（v1.6）
+
+    func testAwayAndReturnCanRunBoundScenes() async throws {
+        let h = harness(prox: {
+            $0.awayAction = ProximitySettings.sceneAction("away")
+            $0.returnAction = ProximitySettings.sceneAction("back")
+            $0.autoLock = false // 离座是否锁屏应由所选场景决定，不受默认开关影响
+        })
+        connect(h)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+        XCTAssertEqual(h.engine.phase, .away)
+        for _ in 0..<30 where h.controller.sceneRun != nil || h.controller.lockState == .none {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // 「AI 离座挂机」场景：防休眠 + 挂虚拟屏 + 断外接屏 + 锁屏
+        XCTAssertTrue(h.controller.awake.on)
+        XCTAssertEqual(h.controller.enabledVirtualCount, 1)
+        XCTAssertEqual(h.controller.externalOnlineCount, 0)
+        XCTAssertEqual(h.controller.lockState, .app)
+
+        // 回座执行「办公恢复模式」场景：解应用锁 + 恢复外接屏 + 停用挂机虚拟屏
+        for _ in 0..<3 { h.engine.report(sensor: .watch, rssi: -45) }
+        XCTAssertEqual(h.engine.phase, .near)
+        for _ in 0..<30 where h.controller.sceneRun != nil || h.controller.enabledVirtualCount > 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(h.controller.lockState, .none)
+        XCTAssertEqual(h.controller.externalOnlineCount, 2)
+        XCTAssertEqual(h.controller.enabledVirtualCount, 0)
+    }
+
+    func testReturnActionNoneOnlyUpdatesPhase() {
+        let h = harness(prox: { $0.returnAction = ProximitySettings.noneAction })
+        connect(h)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+        XCTAssertEqual(h.controller.externalOnlineCount, 0)
+        XCTAssertEqual(h.controller.lockState, .app)
+
+        for _ in 0..<3 { h.engine.report(sensor: .watch, rssi: -45) }
+        XCTAssertEqual(h.engine.phase, .near)
+        XCTAssertEqual(h.controller.externalOnlineCount, 0, "回座动作设为不执行时不应亮屏")
+        XCTAssertEqual(h.controller.lockState, .app, "回座动作设为不执行时不应解锁")
+    }
+
+    func testDeletingBoundSceneFallsBackToDefaultAction() {
+        let h = harness()
+        let custom = h.controller.createCustomScene(name: "仅锁屏", icon: .shield, actions: [.init(.lockApp)], shortcut: nil)!
+        h.controller.updateProximity {
+            $0.awayAction = ProximitySettings.sceneAction(custom.id)
+            $0.returnAction = ProximitySettings.sceneAction(custom.id)
+        }
+        XCTAssertEqual(h.controller.proximity.awayAction, "scene:\(custom.id)")
+
+        h.controller.deleteScene(id: custom.id)
+        XCTAssertEqual(h.controller.proximity.awayAction, ProximitySettings.defaultAction)
+        XCTAssertEqual(h.controller.proximity.returnAction, ProximitySettings.defaultAction)
+    }
+
+    func testActivityGuardStillProtectsBoundAwayScene() async throws {
+        let h = harness(prox: { $0.awayAction = ProximitySettings.sceneAction("away") })
+        h.activity.status = ActivityStatus(idleSeconds: 1, videoApp: nil)
+        connect(h)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+        XCTAssertEqual(h.engine.phase, .deferred)
+        XCTAssertEqual(h.controller.enabledVirtualCount, 0, "活跃暂缓期间不应触发离座场景")
+
+        h.activity.status = .idle
+        h.clock.advance(1)
+        XCTAssertEqual(h.engine.phase, .away)
+        for _ in 0..<30 where h.controller.sceneRun != nil || h.controller.enabledVirtualCount == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(h.controller.enabledVirtualCount, 1, "恢复空闲后应补发绑定的离座场景")
+    }
 }
 

@@ -50,6 +50,22 @@ public struct ProximitySettings: Codable, Equatable, Sendable {
     public var guardVideo = true
     /// 键鼠无操作判定时长（秒，默认 30 秒）。
     public var idleTimeout = 30
+    /// 离开时执行：`"default"`（断开外接屏 + 按开关锁屏）或 `"scene:<id>"`。
+    public var awayAction = ProximitySettings.defaultAction
+    /// 回座时执行：`"default"`（恢复外接屏 + 解除应用锁）、`"none"`（不执行）或 `"scene:<id>"`。
+    public var returnAction = ProximitySettings.defaultAction
+
+    public static let defaultAction = "default"
+    public static let noneAction = "none"
+    private static let scenePrefix = "scene:"
+
+    public static func sceneAction(_ sceneID: String) -> String { scenePrefix + sceneID }
+
+    public static func sceneID(from action: String) -> String? {
+        guard action.hasPrefix(scenePrefix) else { return nil }
+        let id = String(action.dropFirst(scenePrefix.count))
+        return id.isEmpty ? nil : id
+    }
 
     public init() {}
 
@@ -67,6 +83,8 @@ public struct ProximitySettings: Codable, Equatable, Sendable {
         guardInput = try c.decodeIfPresent(Bool.self, forKey: .guardInput) ?? guardInput
         guardVideo = try c.decodeIfPresent(Bool.self, forKey: .guardVideo) ?? guardVideo
         idleTimeout = try c.decodeIfPresent(Int.self, forKey: .idleTimeout) ?? idleTimeout
+        awayAction = try c.decodeIfPresent(String.self, forKey: .awayAction) ?? awayAction
+        returnAction = try c.decodeIfPresent(String.self, forKey: .returnAction) ?? returnAction
     }
 }
 
