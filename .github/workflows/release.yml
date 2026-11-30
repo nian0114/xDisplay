@@ -317,7 +317,7 @@ jobs:
             echo "Android release signing enabled."
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "No Android keystore secrets configured; building unsigned release APK + installable debug APK."
+            echo "No Android keystore secrets configured; signing release APK with default debug key."
           fi
 
       - name: Build Android APK
@@ -325,7 +325,6 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
           VERSION_CODE: ${{ needs.prepare.outputs.android_version_code }}
-          SIGNED: ${{ steps.keystore.outputs.signed }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -340,18 +339,8 @@ jobs:
             -PxdisplayVersionName="$VERSION" \
             -PxdisplayVersionCode="$VERSION_CODE"
 
-          if [ "$SIGNED" = "true" ]; then
-            cp app/build/outputs/apk/release/app-release.apk \
-              "$OUT_DIR/xDisplay-${TAG}-android.apk"
-          else
-            cp app/build/outputs/apk/release/app-release-unsigned.apk \
-              "$OUT_DIR/xDisplay-${TAG}-android-unsigned.apk"
-            ./gradlew --no-daemon :app:assembleDebug \
-              -PxdisplayVersionName="$VERSION" \
-              -PxdisplayVersionCode="$VERSION_CODE"
-            cp app/build/outputs/apk/debug/app-debug.apk \
-              "$OUT_DIR/xDisplay-${TAG}-android-debug.apk"
-          fi
+          cp app/build/outputs/apk/release/app-release.apk \
+            "$OUT_DIR/xDisplay-${TAG}-android.apk"
 
           ls -lh "$OUT_DIR"
 
@@ -421,11 +410,9 @@ jobs:
               echo "  - 当前为 Ad-hoc 签名；如首次打开被系统拦截，请执行：\`xattr -cr /Applications/xDisplay.app\`。"
             fi
             if [ "$ANDROID_SIGNED" = "true" ]; then
-              echo "- **Android（Android 9+）**：\`xDisplay-${TAG}-android.apk\`（已签名正式版）"
+              echo "- **Android（Android 9+）**：\`xDisplay-${TAG}-android.apk\`（已使用自定义正式密钥签名）"
             else
-              echo "- **Android（Android 9+）**："
-              echo "  - \`xDisplay-${TAG}-android-debug.apk\`：可直接安装测试（未配置 Release 签名密钥时的兜底包）"
-              echo "  - \`xDisplay-${TAG}-android-unsigned.apk\`：未签名正式版，需使用 \`apksigner\` 签名后安装"
+              echo "- **Android（Android 9+）**：\`xDisplay-${TAG}-android.apk\`（R8 压缩优化，默认 Debug 签名可直接安装；跨版本升级若提示签名冲突，卸载旧版再安装即可）"
             fi
             echo "- **校验文件**：\`SHA256SUMS.txt\`"
             echo ""

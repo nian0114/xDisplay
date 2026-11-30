@@ -128,21 +128,11 @@ do_mac_test() {
 do_android() {
   prepare_android
   local task="assembleDebug" apk="app-debug.apk"
-  if [ "$VARIANT" = release ]; then task="assembleRelease"; fi
+  if [ "$VARIANT" = release ]; then task="assembleRelease"; apk="app-release.apk"; fi
   run "android-$VARIANT" bash -c "cd '$SRC/android' && ./gradlew :app:$task"
-  if [ "$VARIANT" = release ]; then
-    if [ -f "$SRC/android/app/build/outputs/apk/release/app-release.apk" ]; then
-      apk="app-release.apk"
-    else
-      apk="app-release-unsigned.apk"
-    fi
-  fi
   rm -rf "$DIST/android"; mkdir -p "$DIST/android"
   cp "$SRC/android/app/build/outputs/apk/$VARIANT/$apk" "$DIST/android/xDisplay-$VARIANT.apk"
   echo "   产物：$DIST/android/xDisplay-$VARIANT.apk"
-  if [ "$VARIANT" = release ] && [ "$apk" = "app-release-unsigned.apk" ]; then
-    echo "   提示：发布版未签名，安装前请用 apksigner 签名（或配置 ANDROID_KEYSTORE_* 环境变量自动签名）。"
-  fi
 }
 
 do_android_test() {
