@@ -50,6 +50,11 @@ struct ConnectionView: View {
             SectionTitle("近场自动化")
             ProximitySection()
 
+            SectionTitle("电脑活跃防误锁") {
+                Tag(text: "默认开启", tone: .blue)
+            }
+            ActivityGuardSection()
+
             SectionTitle("Server / 中继节点") {
                 Tag(text: "Phase 3 预留", tone: .orange)
             }
@@ -281,6 +286,7 @@ private struct ProximitySection: View {
         switch engine.phase {
         case .near: return "在座"
         case .leaving: return "防抖 \(engine.countdown)s"
+        case .deferred: return "活跃暂缓"
         case .away: return "已离座"
         case .returning: return "回座校验中"
         }
@@ -290,16 +296,77 @@ private struct ProximitySection: View {
         switch engine.phase {
         case .near: return .on
         case .leaving, .returning: return .orange
+        case .deferred: return .blue
         case .away: return .red
         }
     }
 
     private var phaseDetail: String {
+        if engine.phase == .deferred {
+            return "设备已断开 · \(engine.deferReason ?? "检测到本机活跃")，已暂缓断屏与锁屏"
+        }
         func s(_ k: DeviceKind) -> String {
             let name = k == .watch ? "Apple Watch" : "手机"
             guard let x = engine.sensors[k], x.connected else { return "\(name)：未连接" }
             return "\(name)：\(x.rssi.map { "\($0) dBm" } ?? "已连接")"
         }
         return "\(s(.watch)) · \(s(.phone))"
+    }
+}
+
+// MARK: - 电脑活跃防误锁
+
+private struct ActivityGuardSection: View {
+    @Environment(XDisplayController.self) private var controller
+    private let engine = AppEnvironment.shared.engine
+
+    private var p: ProximitySettings { controller.proximity }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SetGroup {
+                SetRow(title: "电脑活跃时暂缓离座联动",
+                       subtitle: "手机没电或蓝牙意外断开时，若检测到正在操作电脑或看视频，则暂缓自动断屏与锁屏（不影响手动锁屏与场景）",
+                       last: !p.guardActive) {
+                    XSwitch(isOn: bind(\.guardActive))
+                }
+                if p.guardActive {
+                    SetRow(title: "键鼠操作检测",
+                           subtitle: "检测鼠标移动、点击、滚轮与键盘操作（仅读取系统 HID 空闲时长，不监听按键）") {
+                        XSwitch(isOn: bind(\.guardInput))
+                    }
+                    if p.guardInput {
+                        SetRow(title: "键鼠无操作判定时长",
+                               subtitle: "设备离线状态下，连续无键鼠操作超过该时长（且未在看视频）后自动补发离座锁屏") {
+                            Picker("", selection: bind(\.idleTimeout)) {
+                                Text("15 秒").tag(15)
+                                Text("30 秒（默认）").tag(30)
+                                Text("60 秒").tag(60)
+                                Text("2 分钟").tag(120)
+                            }.labelsHidden().frame(width: 130)
+                        }
+                    }
+                    SetRow(title: "视频播放检测",
+                           subtitle: "检测浏览器网页视频、本地播放器及会议共享屏幕的防显示休眠断言，不误判后台纯音乐",
+                           last: true) {
+                        XSwitch(isOn: bind(\.guardVideo))
+                    }
+                }
+            }
+            TimelineView(.periodic(from: .now, by: 2)) { _ in
+                let st = engine.currentActivityStatus()
+                let idleText = st.idleSeconds.map { "键鼠空闲 \(Int($0.rounded(.down)))s" } ?? "键鼠状态不可用"
+                let videoText: String = {
+                    guard let app = st.videoApp else { return "未检测到视频播放" }
+                    return app.isEmpty ? "正在播放视频" : "正在播放视频（\(app)）"
+                }()
+                NoticeBar(icon: "checkmark.shield", text: "当前本机检测：\(idleText) · \(videoText)")
+            }
+        }
+    }
+
+    private func bind<V>(_ kp: WritableKeyPath<ProximitySettings, V>) -> Binding<V> {
+        Binding(get: { controller.proximity[keyPath: kp] },
+                set: { v in controller.updateProximity { $0[keyPath: kp] = v } })
     }
 }

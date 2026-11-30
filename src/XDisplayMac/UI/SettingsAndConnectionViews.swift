@@ -63,6 +63,9 @@ struct SettingsView: View {
                 SetRow(title: "全局快捷键", subtitle: "使用系统热键注册，不监听键盘输入，无需辅助功能权限") {
                     Tag(text: "无需授权", tone: .on)
                 }
+                SetRow(title: "键鼠空闲与视频检测", subtitle: "仅读取系统 HID 空闲时长与防显示休眠断言，不监听按键、不录屏") {
+                    Tag(text: "无需授权", tone: .on)
+                }
                 SetRow(title: "本地网络", subtitle: "用于 Bonjour 发现与局域网通信；仅接受私有网段来源") {
                     channelTag(.lan)
                 }

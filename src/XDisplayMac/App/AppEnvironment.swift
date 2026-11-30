@@ -37,7 +37,7 @@ final class AppEnvironment {
         )
         controller.macName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         shortcuts = ShortcutManager(controller: controller)
-        engine = ProximityEngine(controller: controller)
+        engine = ProximityEngine(controller: controller, activityDetector: SystemActivityDetector())
         hub = RemoteHub(controller: controller, engine: engine, pairing: pairing, secrets: KeychainSecretStore())
         overlay.attach(controller)
         displayBackend.excludedDisplayIDs = { [virtualBackend] in virtualBackend.activeDisplayIDs }

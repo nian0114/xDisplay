@@ -48,6 +48,21 @@ struct MenuPanelView: View {
                 Tag(text: state.title, tone: controller.externalOnlineCount > 0 ? .on : .off)
             }
             .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 8)
+            if AppEnvironment.shared.engine.phase == .deferred {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "checkmark.shield")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.top, 1)
+                    Text("传感设备已断开 · \(AppEnvironment.shared.engine.deferReason ?? "本机活跃中")，已暂缓自动锁屏")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(hex: 0x0066CC))
+                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 7))
+                .padding(.bottom, 6)
+            }
             divider
 
             sectionLabel("物理屏信号")
