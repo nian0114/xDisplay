@@ -20,7 +20,12 @@ enum DebugSnapshot {
             AppEnvironment.shared.pairing.begin()
             for r in Route.allCases {
                 AppEnvironment.shared.navigation.route = r
-                window.setContentSize(NSSize(width: 860, height: r == .connection ? 1250 : 560))
+                let height: CGFloat = switch r {
+                case .connection: 1660
+                case .settings: 960
+                default: 560
+                }
+                window.setContentSize(NSSize(width: 860, height: height))
                 try? await Task.sleep(for: .seconds(0.6))
                 if let v = window.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
                     v.cacheDisplay(in: v.bounds, to: rep)

@@ -27,6 +27,12 @@ final class CGDisplayBackend: DisplayBackend {
         vendor == 0x756E_6B6E && model == 0x7669_7274
     }
 
+    /// 由 xDisplay 自身创建的虚拟显示器标识（见 `CGVirtualDisplayBackend`）。
+    /// 即便存在其他实例创建的虚拟屏，也不应被误识别为物理显示器。
+    static func isXDisplayVirtualDisplay(vendor: UInt32, model: UInt32) -> Bool {
+        vendor == 0x7878 && model == 0x0001
+    }
+
     deinit {
         if userActivityID != 0 {
             IOPMAssertionRelease(userActivityID)
@@ -41,8 +47,11 @@ final class CGDisplayBackend: DisplayBackend {
         let excluded = excludedDisplayIDs()
         return ids.prefix(Int(count))
             .filter { id in
-                !excluded.contains(id)
-                    && !Self.isSyntheticFallbackDisplay(vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id))
+                let vendor = CGDisplayVendorNumber(id)
+                let model = CGDisplayModelNumber(id)
+                return !excluded.contains(id)
+                    && !Self.isSyntheticFallbackDisplay(vendor: vendor, model: model)
+                    && !Self.isXDisplayVirtualDisplay(vendor: vendor, model: model)
             }
             .map(Self.describe)
     }
@@ -120,8 +129,11 @@ final class CGDisplayBackend: DisplayBackend {
         guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return false }
         let excluded = excludedDisplayIDs()
         return ids.prefix(Int(count)).contains { id in
-            !excluded.contains(id)
-                && !Self.isSyntheticFallbackDisplay(vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id))
+            let vendor = CGDisplayVendorNumber(id)
+            let model = CGDisplayModelNumber(id)
+            return !excluded.contains(id)
+                && !Self.isSyntheticFallbackDisplay(vendor: vendor, model: model)
+                && !Self.isXDisplayVirtualDisplay(vendor: vendor, model: model)
                 && CGDisplayIsAsleep(id) == 0
         }
     }
