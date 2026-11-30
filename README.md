@@ -139,3 +139,6 @@ scripts/build.sh clean
 - 显示器信号开关与虚拟屏依赖 macOS 私有接口（`CGSConfigureDisplayEnabled`、`CGVirtualDisplay`），因此应用仅通过 GitHub Releases 分发，不上架 Mac App Store。
 - 物理屏断开配置仅在当前登录会话生效（`.forSession`），注销或重启后系统会自动恢复所有显示器。
 - 仅含 `⌥` 或 `⌥⇧` 修饰键的全局快捷键在部分 macOS 15+ 环境下可能被系统拦截，如无响应建议改用包含 `⌃` 或 `⌘` 的组合键。
+
+---
+Community: [LINUX DO](https://linux.do/)
