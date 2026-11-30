@@ -113,12 +113,18 @@ final class TestDevice {
     }
 }
 
+final class FakeActivityDetector: ActivityDetector {
+    var status = ActivityStatus.idle
+    func currentActivity() -> ActivityStatus { status }
+}
+
 @MainActor
 struct RemoteHarness {
     let base: Harness
     let secrets = MemorySecrets()
     let transport: FakeTransport
     let pairing = PairingManager()
+    let activity = FakeActivityDetector()
     let engine: ProximityEngine
     let hub: RemoteHub
     var controller: XDisplayController { base.controller }
@@ -128,7 +134,7 @@ struct RemoteHarness {
          settings: ((inout AppSettings) -> Void)? = nil) {
         base = Harness(displays: displays, settings: settings)
         transport = FakeTransport(channel)
-        engine = ProximityEngine(controller: base.controller, scheduler: base.clock)
+        engine = ProximityEngine(controller: base.controller, scheduler: base.clock, activityDetector: activity)
         hub = RemoteHub(controller: base.controller, engine: engine, pairing: pairing, secrets: secrets, scheduler: base.clock)
         hub.attach(transport)
         hub.start()

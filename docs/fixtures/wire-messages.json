@@ -58,6 +58,10 @@
         "autoLock" : true,
         "automation" : false,
         "debounce" : 10,
+        "guardActive" : true,
+        "guardInput" : true,
+        "guardVideo" : false,
+        "idleTimeout" : 45,
         "priority" : "phone",
         "threshold" : -70,
         "watchProximity" : false
@@ -194,6 +198,10 @@
         "automation" : true,
         "countdown" : 3,
         "debounce" : 5,
+        "guardActive" : true,
+        "guardInput" : true,
+        "guardVideo" : true,
+        "idleTimeout" : 30,
         "phase" : "leaving",
         "priority" : "watch",
         "sensors" : [
@@ -263,7 +271,12 @@
         "automation" : false,
         "countdown" : 0,
         "debounce" : 60,
-        "phase" : "near",
+        "deferReason" : "正在播放视频（Google Chrome）",
+        "guardActive" : false,
+        "guardInput" : false,
+        "guardVideo" : false,
+        "idleTimeout" : 60,
+        "phase" : "deferred",
         "priority" : "any",
         "sensors" : [
 

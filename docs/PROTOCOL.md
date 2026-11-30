@@ -169,7 +169,7 @@ k_m2d = HKDF-SHA256(IKM = secret, salt = 空, info = "xdisplay-v1 m2d", L = 32) 
 | `scene.run` | `{id}` | 执行场景，ack 表示已开始，进度见快照 `sceneRun` |
 | `virtual.toggle` | `{id}` | 启用 / 禁用虚拟屏 |
 | `virtual.add` | `{name?, w, h, hidpi?, hz?}` | 新建并挂载虚拟屏。`w` 640…7680、`h` 480…4320、`hz` 为 60 或 120，最多 8 个；`name` 缺省为「虚拟屏 W×H」 |
-| `prox.settings` | `{prox:{automation?, autoLock?, watchProximity?, priority?, threshold?, debounce?}}` | `priority`：`watch`/`phone`/`any`；`threshold` −100…−30；`debounce` 1…60 |
+| `prox.settings` | `{prox:{automation?, autoLock?, watchProximity?, priority?, threshold?, debounce?, guardActive?, guardInput?, guardVideo?, idleTimeout?}}` | `priority`：`watch`/`phone`/`any`；`threshold` −100…−30；`debounce` 1…60；`idleTimeout` 5…300（秒） |
 | `device.unpair` | | 解除本设备与这台 Mac 的配对，ack 之后连接被关闭 |
 
 `ack.code`：`bad_request`、`not_found`、`blocked`（被安全规则或系统阻止，例如不能断开最后一块屏）、`busy`、`not_app_locked`、`failed`。
@@ -185,7 +185,8 @@ k_m2d = HKDF-SHA256(IKM = secret, salt = 空, info = "xdisplay-v1 m2d", L = 32) 
  "scenes":[{"id":"away","name":"AI 离座挂机","icon":"moon","shortcut":"⌥⇧A","custom":false}],
  "sceneRun":{"id":"away","index":2},
  "prox":{"automation":true,"autoLock":true,"watchProximity":true,"priority":"watch","threshold":-60,"debounce":5,
-         "phase":"near|leaving|away|returning","countdown":0,
+         "guardActive":true,"guardInput":true,"guardVideo":true,"idleTimeout":30,
+         "phase":"near|leaving|deferred|away|returning","countdown":0,"deferReason":null,
          "sensors":[{"kind":"watch","connected":true,"rssi":-46},{"kind":"phone","connected":false,"rssi":null}]}}
 ```
 
@@ -198,7 +199,7 @@ k_m2d = HKDF-SHA256(IKM = secret, salt = 空, info = "xdisplay-v1 m2d", L = 32) 
 2. 每秒发送一条 `prox`（可经 BLE 或局域网）。Mac 把**设备自身的类型**（配对时的 `kind`）当作传感器类型，消息里不需要也不能声明。
 3. Mac 的判定规则：
    - 超过 5 秒没有任何 `prox`，或 BLE 订阅被取消 / 断开，视为链路丢失 → 进入防抖窗口（默认 5 秒），期间重新上报则取消。
-   - 窗口结束仍未恢复 → 断开外接屏，并按设置锁屏。
+   - 窗口结束仍未恢复 → 若开启了「电脑活跃防误锁」（默认开启）且检测到 Mac 键鼠活跃（空闲时长 < `idleTimeout`，默认 30 秒）或正在播放视频（存在非本进程的防显示休眠断言），则进入 `deferred` 状态暂缓断屏与锁屏（`deferReason` 说明原因）；期间设备重连直接回到 `near`，若持续离线且恢复空闲并停止播放视频，再自动执行断屏并按设置锁屏。
    - 已离座后，失联的设备重新上报，且 RSSI **连续 3 次高于阈值**（默认 −60 dBm）→ 恢复外接屏，应用锁免密撤除。
    - 触发优先级：`watch` 时手表仍在座则忽略手机断连；`phone` 反之；`any` 任一设备离开即触发。
    - 局域网（Wi-Fi）连接断开**不算**离座，只有蓝牙与心跳才算。

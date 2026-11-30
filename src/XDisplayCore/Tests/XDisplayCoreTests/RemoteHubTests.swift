@@ -195,9 +195,30 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(try d.command(.proximity(ProximityPatch(threshold: -10)))?.code, "bad_request")
         XCTAssertEqual(try d.command(.proximity(ProximityPatch(debounce: 0)))?.code, "bad_request")
         XCTAssertEqual(try d.command(.proximity(ProximityPatch(priority: "x")))?.code, "bad_request")
-        XCTAssertEqual(try d.command(.proximity(ProximityPatch(automation: false, priority: "phone", threshold: -70, debounce: 8)))?.ok, true)
+        XCTAssertEqual(try d.command(.proximity(ProximityPatch(idleTimeout: 4)))?.code, "bad_request")
+        XCTAssertEqual(try d.command(.proximity(ProximityPatch(idleTimeout: 301)))?.code, "bad_request")
+        XCTAssertEqual(try d.command(.proximity(ProximityPatch(automation: false, priority: "phone", threshold: -70, debounce: 8,
+                                                               guardActive: true, guardInput: false, guardVideo: true, idleTimeout: 60)))?.ok, true)
         let p = h.controller.proximity
-        XCTAssertEqual([p.automation, p.priority == .phone, p.threshold == -70, p.debounce == 8], [false, true, true, true])
+        XCTAssertEqual([p.automation, p.priority == .phone, p.threshold == -70, p.debounce == 8,
+                        p.guardActive, p.guardInput, p.guardVideo, p.idleTimeout == 60],
+                       [false, true, true, true, true, false, true, true])
+        let snap = h.hub.snapshot(rev: 1)
+        XCTAssertEqual(snap.prox.guardActive, true)
+        XCTAssertEqual(snap.prox.guardInput, false)
+        XCTAssertEqual(snap.prox.guardVideo, true)
+        XCTAssertEqual(snap.prox.idleTimeout, 60)
+    }
+
+    func testSnapshotCarriesDeferredPhaseAndReason() {
+        let h = RemoteHarness()
+        h.activity.status = ActivityStatus(idleSeconds: 1, videoApp: "Safari")
+        h.engine.report(sensor: .watch, rssi: -46)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+        let snap = h.hub.snapshot(rev: 2)
+        XCTAssertEqual(snap.prox.phase, "deferred")
+        XCTAssertEqual(snap.prox.deferReason, "键鼠活跃 · 正在播放视频（Safari）")
     }
 
     func testProxReportsFeedEngineUsingDeviceKindNotClaim() throws {

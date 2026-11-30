@@ -280,6 +280,7 @@ public final class RemoteHub: TransportDelegate {
             if let pr = p.priority, ProximityPriority(rawValue: pr) == nil { return .fail("bad_request", "无效的触发优先级") }
             if let t = p.threshold, !(-100...(-30)).contains(t) { return .fail("bad_request", "阈值需在 -100 到 -30 dBm 之间") }
             if let d = p.debounce, !(1...60).contains(d) { return .fail("bad_request", "防抖需在 1 到 60 秒之间") }
+            if let idle = p.idleTimeout, !(5...300).contains(idle) { return .fail("bad_request", "无操作判定时长需在 5 到 300 秒之间") }
             controller.updateProximity { s in
                 if let v = p.automation { s.automation = v }
                 if let v = p.autoLock { s.autoLock = v }
@@ -287,6 +288,10 @@ public final class RemoteHub: TransportDelegate {
                 if let v = p.priority, let pr = ProximityPriority(rawValue: v) { s.priority = pr }
                 if let v = p.threshold { s.threshold = v }
                 if let v = p.debounce { s.debounce = v }
+                if let v = p.guardActive { s.guardActive = v }
+                if let v = p.guardInput { s.guardInput = v }
+                if let v = p.guardVideo { s.guardVideo = v }
+                if let v = p.idleTimeout { s.idleTimeout = v }
             }
             return .success
         }
@@ -393,7 +398,9 @@ public final class RemoteHub: TransportDelegate {
             prox: .init(
                 automation: p.automation, autoLock: p.autoLock, watchProximity: p.watchProximity,
                 priority: p.priority.rawValue, threshold: p.threshold, debounce: p.debounce,
-                phase: engine.phase.rawValue, countdown: engine.countdown,
+                guardActive: p.guardActive, guardInput: p.guardInput, guardVideo: p.guardVideo,
+                idleTimeout: p.idleTimeout,
+                phase: engine.phase.rawValue, countdown: engine.countdown, deferReason: engine.deferReason,
                 sensors: [DeviceKind.watch, .phone].map {
                     .init(kind: $0.rawValue, connected: engine.sensors[$0]?.connected ?? false, rssi: engine.sensors[$0]?.rssi)
                 }

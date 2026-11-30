@@ -29,14 +29,16 @@ final class FixtureTests: XCTestCase {
             ],
             sceneRun: .init(id: "away", index: 2),
             prox: .init(automation: true, autoLock: false, watchProximity: true, priority: "watch", threshold: -60, debounce: 5,
-                        phase: "leaving", countdown: 3,
+                        guardActive: true, guardInput: true, guardVideo: true, idleTimeout: 30,
+                        phase: "leaving", countdown: 3, deferReason: nil,
                         sensors: [.init(kind: "watch", connected: true, rssi: -46), .init(kind: "phone", connected: false, rssi: nil)])
         )
         let bare = StateSnapshot(
             rev: 0, mac: mac, displays: [], virtuals: [],
             awake: .init(on: false, mode: "forever", remain: nil), lock: "none", lockMode: "system", scenes: [], sceneRun: nil,
             prox: .init(automation: false, autoLock: true, watchProximity: false, priority: "any", threshold: -85, debounce: 60,
-                        phase: "near", countdown: 0, sensors: [])
+                        guardActive: false, guardInput: false, guardVideo: false, idleTimeout: 60,
+                        phase: "deferred", countdown: 0, deferReason: "正在播放视频（Google Chrome）", sensors: [])
         )
         var ack = WireMessage.ack(id: "r1", ok: false, code: "blocked", err: "不能断开最后一块屏")
         ack.ok = false
@@ -62,7 +64,7 @@ final class FixtureTests: XCTestCase {
             ("cmd.virtual.toggle", try Wire.encode(WireMessage.cmd(id: "h", .virtualToggle(id: "v1")))),
             ("cmd.virtual.add", try Wire.encode(WireMessage.cmd(id: "i", .virtualAdd(name: "测试", width: 1920, height: 1080, hidpi: false, hz: 120)))),
             ("cmd.virtual.add.min", try Wire.encode(WireMessage.cmd(id: "j", .virtualAdd(name: nil, width: 3840, height: 2160, hidpi: nil, hz: nil)))),
-            ("cmd.prox.settings", try Wire.encode(WireMessage.cmd(id: "k", .proximity(ProximityPatch(automation: false, autoLock: true, watchProximity: false, priority: "phone", threshold: -70, debounce: 10))))),
+            ("cmd.prox.settings", try Wire.encode(WireMessage.cmd(id: "k", .proximity(ProximityPatch(automation: false, autoLock: true, watchProximity: false, priority: "phone", threshold: -70, debounce: 10, guardActive: true, guardInput: true, guardVideo: false, idleTimeout: 45))))),
             ("cmd.device.unpair", try Wire.encode(WireMessage.cmd(id: "l", .unpairSelf))),
         ]
         var out: [String: Any] = [:]
@@ -90,5 +92,17 @@ final class FixtureTests: XCTestCase {
             let data = try JSONSerialization.data(withJSONObject: obj)
             XCTAssertNoThrow(try Wire.decode(WireMessage.self, from: data), name)
         }
+    }
+
+    func testLegacyProximitySnapshotDecodesWithGuardDefaults() throws {
+        let legacy = """
+        {"automation":true,"autoLock":true,"watchProximity":true,"priority":"watch","threshold":-60,"debounce":5,"phase":"near","countdown":0,"sensors":[]}
+        """
+        let prox = try Wire.decode(StateSnapshot.Proximity.self, from: Data(legacy.utf8))
+        XCTAssertTrue(prox.guardActive)
+        XCTAssertTrue(prox.guardInput)
+        XCTAssertTrue(prox.guardVideo)
+        XCTAssertEqual(prox.idleTimeout, 30)
+        XCTAssertNil(prox.deferReason)
     }
 }

@@ -42,8 +42,32 @@ public struct ProximitySettings: Codable, Equatable, Sendable {
     public var threshold = -60
     /// 离开防抖（秒）。
     public var debounce = 5
+    /// 电脑活跃防误锁总开关（默认开启）。
+    public var guardActive = true
+    /// 键鼠操作检测（默认开启）。
+    public var guardInput = true
+    /// 视频播放检测（默认开启）。
+    public var guardVideo = true
+    /// 键鼠无操作判定时长（秒，默认 30 秒）。
+    public var idleTimeout = 30
 
     public init() {}
+
+    // 兼容旧版本写下的状态文件：缺失的新字段使用默认值。
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        automation = try c.decodeIfPresent(Bool.self, forKey: .automation) ?? automation
+        autoLock = try c.decodeIfPresent(Bool.self, forKey: .autoLock) ?? autoLock
+        watchProximity = try c.decodeIfPresent(Bool.self, forKey: .watchProximity) ?? watchProximity
+        priority = try c.decodeIfPresent(ProximityPriority.self, forKey: .priority) ?? priority
+        threshold = try c.decodeIfPresent(Int.self, forKey: .threshold) ?? threshold
+        debounce = try c.decodeIfPresent(Int.self, forKey: .debounce) ?? debounce
+        guardActive = try c.decodeIfPresent(Bool.self, forKey: .guardActive) ?? guardActive
+        guardInput = try c.decodeIfPresent(Bool.self, forKey: .guardInput) ?? guardInput
+        guardVideo = try c.decodeIfPresent(Bool.self, forKey: .guardVideo) ?? guardVideo
+        idleTimeout = try c.decodeIfPresent(Int.self, forKey: .idleTimeout) ?? idleTimeout
+    }
 }
 
 /// 配对密钥存储（macOS 使用钥匙串）。

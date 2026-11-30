@@ -774,14 +774,18 @@ public final class XDisplayController {
 
     public var macInfo: MacInfo { MacInfo(id: macID, name: macName) }
 
+    @ObservationIgnored public var onProximityChanged: ((ProximitySettings) -> Void)?
+
     public func updateProximity(_ mutate: (inout ProximitySettings) -> Void) {
         var p = proximity
         mutate(&p)
         p.threshold = min(-30, max(-100, p.threshold))
         p.debounce = min(60, max(1, p.debounce))
+        p.idleTimeout = min(300, max(5, p.idleTimeout))
         guard p != proximity else { return }
         proximity = p
         persist()
+        onProximityChanged?(p)
     }
 
     /// 新增或覆盖（重新配对）一台设备。

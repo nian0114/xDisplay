@@ -188,5 +188,191 @@ final class ProximityTests: XCTestCase {
         h.clock.advance(10)
         XCTAssertEqual(h.base.display.calls.count, calls)
     }
+
+    // MARK: - 电脑活跃防误锁（v1.5）
+
+    func testActivityGuardDefaultsAreEnabled() {
+        let s = ProximitySettings()
+        XCTAssertTrue(s.guardActive)
+        XCTAssertTrue(s.guardInput)
+        XCTAssertTrue(s.guardVideo)
+        XCTAssertEqual(s.idleTimeout, 30)
+    }
+
+    func testInputActivityDefersAwayUntilIdleTimeout() {
+        let h = harness(prox: { $0.idleTimeout = 30 })
+        h.activity.status = ActivityStatus(idleSeconds: 2, videoApp: nil)
+        connect(h)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+
+        XCTAssertEqual(h.engine.phase, .deferred)
+        XCTAssertEqual(h.engine.deferReason, "检测到键鼠操作活跃")
+        XCTAssertEqual(h.controller.externalOnlineCount, 2, "键鼠活跃时不应断开物理屏")
+        XCTAssertEqual(h.controller.lockState, .none, "键鼠活跃时不应锁屏")
+
+        // 持续操作期间一直暂缓
+        h.activity.status = ActivityStatus(idleSeconds: 29, videoApp: nil)
+        h.clock.advance(10)
+        XCTAssertEqual(h.engine.phase, .deferred)
+        XCTAssertEqual(h.controller.lockState, .none)
+
+        // 空闲达到判定时长后自动补发离座联动
+        h.activity.status = ActivityStatus(idleSeconds: 30, videoApp: nil)
+        h.clock.advance(1)
+        XCTAssertEqual(h.engine.phase, .away)
+        XCTAssertNil(h.engine.deferReason)
+        XCTAssertEqual(h.controller.externalOnlineCount, 0)
+        XCTAssertEqual(h.controller.lockState, .app)
+    }
+
+    func testVideoPlaybackDefersAwayUntilStopped() {
+        let h = harness()
+        h.activity.status = ActivityStatus(idleSeconds: 600, videoApp: "Google Chrome")
+        connect(h)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+
+        XCTAssertEqual(h.engine.phase, .deferred)
+        XCTAssertEqual(h.engine.deferReason, "正在播放视频（Google Chrome）")
+        XCTAssertEqual(h.controller.externalOnlineCount, 2)
+        XCTAssertEqual(h.controller.lockState, .none)
+
+        // 持续看视频，即使 10 分钟未动键鼠也不锁屏
+        h.clock.advance(60)
+        XCTAssertEqual(h.engine.phase, .deferred)
+        XCTAssertEqual(h.controller.lockState, .none)
+
+        // 停止播放视频且键鼠已空闲 → 立即补发离座断屏与锁屏
+        h.activity.status = ActivityStatus(idleSeconds: 660, videoApp: nil)
+        h.clock.advance(1)
+        XCTAssertEqual(h.engine.phase, .away)
+        XCTAssertNil(h.engine.deferReason)
+        XCTAssertEqual(h.controller.externalOnlineCount, 0)
+        XCTAssertEqual(h.controller.lockState, .app)
+    }
+
+    func testBothInputAndVideoShowCombinedReasonAndTrackTransitions() {
+        let h = harness()
+        h.activity.status = ActivityStatus(idleSeconds: 1, videoApp: "IINA")
+        connect(h)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+
+        XCTAssertEqual(h.engine.phase, .deferred)
+        XCTAssertEqual(h.engine.deferReason, "键鼠活跃 · 正在播放视频（IINA）")
+
+        // 关掉视频但仍在操作键鼠 → 原因更新为键鼠活跃，继续暂缓
+        h.activity.status = ActivityStatus(idleSeconds: 5, videoApp: nil)
+        h.clock.advance(1)
+        XCTAssertEqual(h.engine.phase, .deferred)
+        XCTAssertEqual(h.engine.deferReason, "检测到键鼠操作活跃")
+
+        // 键鼠也空闲后 → 执行离座
+        h.activity.status = ActivityStatus(idleSeconds: 35, videoApp: nil)
+        h.clock.advance(1)
+        XCTAssertEqual(h.engine.phase, .away)
+        XCTAssertEqual(h.controller.lockState, .app)
+    }
+
+    func testReconnectDuringDeferredCancelsWithoutLocking() {
+        let h = harness()
+        h.activity.status = ActivityStatus(idleSeconds: 1, videoApp: "Safari")
+        connect(h)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+        XCTAssertEqual(h.engine.phase, .deferred)
+
+        h.engine.report(sensor: .watch, rssi: -55)
+        XCTAssertEqual(h.engine.phase, .near)
+        XCTAssertNil(h.engine.deferReason)
+        XCTAssertEqual(h.controller.externalOnlineCount, 2)
+        XCTAssertEqual(h.controller.lockState, .none)
+
+        // 重连后即使电脑变空闲也不应锁屏
+        h.activity.status = .idle
+        run(h, seconds: 10, alive: [.watch, .phone])
+        XCTAssertEqual(h.engine.phase, .near)
+        XCTAssertEqual(h.controller.lockState, .none)
+    }
+
+    func testGuardActiveOffLocksImmediatelyEvenWhenActive() {
+        let h = harness(prox: { $0.guardActive = false })
+        h.activity.status = ActivityStatus(idleSeconds: 0, videoApp: "IINA")
+        connect(h)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+
+        XCTAssertEqual(h.engine.phase, .away)
+        XCTAssertEqual(h.controller.externalOnlineCount, 0)
+        XCTAssertEqual(h.controller.lockState, .app)
+    }
+
+    func testGuardSubTogglesActIndependently() {
+        // 仅开启视频检测（关闭键鼠检测）
+        let h1 = harness(prox: { $0.guardInput = false; $0.guardVideo = true })
+        h1.activity.status = ActivityStatus(idleSeconds: 0, videoApp: nil)
+        connect(h1)
+        h1.engine.linkLost(sensor: .watch)
+        h1.clock.advance(5)
+        XCTAssertEqual(h1.engine.phase, .away, "关闭键鼠检测时，仅键鼠活跃不应暂缓")
+
+        // 仅开启键鼠检测（关闭视频检测）
+        let h2 = harness(prox: { $0.guardInput = true; $0.guardVideo = false })
+        h2.activity.status = ActivityStatus(idleSeconds: 600, videoApp: "IINA")
+        connect(h2)
+        h2.engine.linkLost(sensor: .watch)
+        h2.clock.advance(5)
+        XCTAssertEqual(h2.engine.phase, .away, "关闭视频检测时，仅播放视频不应暂缓")
+    }
+
+    func testDisablingGuardDuringDeferredSafelyReturnsToNear() {
+        let h = harness()
+        h.activity.status = ActivityStatus(idleSeconds: 1, videoApp: nil)
+        connect(h, watch: true, phone: false)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+        XCTAssertEqual(h.engine.phase, .deferred)
+
+        // 用户正在操作电脑并主动关闭防误锁 → 安全取消本次暂缓，不应立刻锁屏
+        h.controller.updateProximity { $0.guardActive = false }
+        XCTAssertEqual(h.engine.phase, .near)
+        XCTAssertNil(h.engine.deferReason)
+        XCTAssertEqual(h.controller.lockState, .none)
+        h.clock.advance(10)
+        XCTAssertEqual(h.controller.lockState, .none)
+    }
+
+    func testSecondSensorLostDuringDeferredCanTriggerReturnAfterAway() {
+        let h = harness(prox: { $0.priority = .any })
+        h.activity.status = ActivityStatus(idleSeconds: 1, videoApp: nil)
+        connect(h)
+        h.engine.linkLost(sensor: .watch)
+        h.clock.advance(5)
+        XCTAssertEqual(h.engine.phase, .deferred)
+
+        h.engine.linkLost(sensor: .phone)
+        XCTAssertEqual(h.engine.phase, .deferred, "第二个设备断连不应覆盖暂缓状态")
+
+        h.activity.status = .idle
+        h.clock.advance(1)
+        XCTAssertEqual(h.engine.phase, .away)
+
+        // 手机先回来也能触发回座恢复
+        for _ in 0..<3 { h.engine.report(sensor: .phone, rssi: -45) }
+        XCTAssertEqual(h.engine.phase, .near)
+        XCTAssertEqual(h.controller.externalOnlineCount, 2)
+    }
+
+    func testLegacyProximitySettingsDecodesWithGuardDefaultsEnabled() throws {
+        let legacyJSON = """
+        {"automation":true,"autoLock":true,"watchProximity":true,"priority":"watch","threshold":-60,"debounce":5}
+        """
+        let decoded = try JSONDecoder().decode(ProximitySettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(decoded.guardActive)
+        XCTAssertTrue(decoded.guardInput)
+        XCTAssertTrue(decoded.guardVideo)
+        XCTAssertEqual(decoded.idleTimeout, 30)
+    }
 }
 

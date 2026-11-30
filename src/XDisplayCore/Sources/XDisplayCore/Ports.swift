@@ -36,6 +36,32 @@ public protocol AppLockPresenter: AnyObject {
     func hide()
 }
 
+/// Mac 当前在座活跃状态快照（用于近场离座防误锁）。
+public struct ActivityStatus: Equatable, Sendable {
+    /// 距上次鼠标/键盘操作的空闲秒数；nil 表示无法读取。
+    public var idleSeconds: TimeInterval?
+    /// 当前持有防显示休眠断言（视频播放/演示等）的应用名称，无则为 nil。
+    public var videoApp: String?
+
+    public init(idleSeconds: TimeInterval? = nil, videoApp: String? = nil) {
+        self.idleSeconds = idleSeconds
+        self.videoApp = videoApp
+    }
+
+    public static let idle = ActivityStatus(idleSeconds: .greatestFiniteMagnitude, videoApp: nil)
+}
+
+/// Mac 本机活跃检测端口（键鼠空闲时长 + 视频播放检测）。
+public protocol ActivityDetector: AnyObject {
+    func currentActivity() -> ActivityStatus
+}
+
+/// 默认空实现（始终返回空闲），用于无本机检测环境或测试默认行为。
+public final class IdleActivityDetector: ActivityDetector {
+    public init() {}
+    public func currentActivity() -> ActivityStatus { .idle }
+}
+
 public struct PersistedState: Codable, Equatable, Sendable {
     public var settings: AppSettings
     public var scenes: [SceneDefinition]
