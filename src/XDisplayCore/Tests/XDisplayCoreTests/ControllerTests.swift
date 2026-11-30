@@ -346,6 +346,72 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(h.controller.virtuals.first?.enabled, true)
     }
 
+    func testAwaySceneReusesAlreadyMountedUserVirtualDisplayAndPreservesItOnReturn() async {
+        let h = Harness()
+        let userVirtual = VirtualDisplayConfig(name: "虚拟屏 93", width: 1920, height: 1080)
+        XCTAssertTrue(h.controller.addVirtual(userVirtual))
+
+        await h.controller.runScene(id: SceneDefinition.awayID)
+        XCTAssertEqual(h.controller.virtuals.map(\.name), ["虚拟屏 93"], "已有已挂载虚拟屏时不应新建挂机虚拟屏")
+        XCTAssertEqual(h.controller.virtuals.first?.enabled, true)
+
+        await h.controller.runScene(id: SceneDefinition.backID)
+        XCTAssertEqual(h.controller.virtuals.first?.enabled, true, "场景前用户已主动开启的虚拟屏，回座时应保留开启状态")
+    }
+
+    func testAwaySceneReusesDisabledUserVirtualDisplayAndDisablesItOnReturn() async {
+        let h = Harness()
+        let userVirtual = VirtualDisplayConfig(name: "虚拟屏 93", width: 1920, height: 1080)
+        XCTAssertTrue(h.controller.addVirtual(userVirtual))
+        h.controller.toggleVirtual(id: userVirtual.id)
+        XCTAssertEqual(h.controller.virtuals.first?.enabled, false)
+
+        await h.controller.runScene(id: SceneDefinition.awayID)
+        XCTAssertEqual(h.controller.virtuals.map(\.name), ["虚拟屏 93"], "已有已配置虚拟屏时应直接复用，不新建挂机虚拟屏")
+        XCTAssertEqual(h.controller.virtuals.first?.enabled, true)
+
+        await h.controller.runScene(id: SceneDefinition.backID)
+        XCTAssertEqual(h.controller.virtuals.first?.enabled, false, "由离座场景自动启用的虚拟屏，回座时应自动停用")
+    }
+
+    func testAwayScenePrefersAwayVirtualDisplayOverOtherDisabledVirtuals() async {
+        let h = Harness()
+        let userVirtual = VirtualDisplayConfig(name: "虚拟屏 93", width: 1920, height: 1080)
+        let awayVirtual = AwayVirtualDisplay.makeConfig()
+        XCTAssertTrue(h.controller.addVirtual(userVirtual))
+        XCTAssertTrue(h.controller.addVirtual(awayVirtual))
+        h.controller.toggleVirtual(id: userVirtual.id)
+        h.controller.toggleVirtual(id: awayVirtual.id)
+
+        await h.controller.runScene(id: SceneDefinition.awayID)
+        XCTAssertEqual(h.controller.virtuals.count, 2)
+        XCTAssertEqual(h.controller.virtuals.first { $0.id == awayVirtual.id }?.enabled, true)
+        XCTAssertEqual(h.controller.virtuals.first { $0.id == userVirtual.id }?.enabled, false)
+
+        await h.controller.runScene(id: SceneDefinition.backID)
+        XCTAssertEqual(h.controller.virtuals.first { $0.id == awayVirtual.id }?.enabled, false)
+    }
+
+    func testAutoMountedVirtualIDPersistsAcrossRestart() async {
+        let h = Harness()
+        let userVirtual = VirtualDisplayConfig(name: "虚拟屏 93", width: 1920, height: 1080)
+        XCTAssertTrue(h.controller.addVirtual(userVirtual))
+        h.controller.toggleVirtual(id: userVirtual.id)
+
+        await h.controller.runScene(id: SceneDefinition.awayID)
+        XCTAssertEqual(h.store.saved?.autoMountedVirtualID, userVirtual.id)
+
+        // 模拟离座期间重启应用后回座，仍应自动停用该被复用的虚拟屏
+        let restarted = XDisplayController(displayBackend: FakeDisplayBackend([.builtin]), virtualBackend: FakeVirtualBackend(),
+                                           power: FakePower(), systemLock: FakeLock(), appLockPresenter: FakePresenter(),
+                                           store: h.store, scheduler: ManualScheduler())
+        restarted.sceneStepDelay = .zero
+        restarted.start()
+        XCTAssertEqual(restarted.virtuals.first?.enabled, true)
+        await restarted.runScene(id: SceneDefinition.backID)
+        XCTAssertEqual(restarted.virtuals.first?.enabled, false)
+    }
+
     func testCustomSceneValidation() {
         let h = Harness()
         XCTAssertNil(h.controller.createCustomScene(name: "  ", icon: .bolt, actions: [.awakeOn], shortcut: nil))

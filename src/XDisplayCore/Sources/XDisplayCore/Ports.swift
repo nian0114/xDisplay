@@ -75,12 +75,15 @@ public struct PersistedState: Codable, Equatable, Sendable {
     /// 被 xDisplay 断开、尚未恢复的显示器。
     /// 断开只在当前登录会话有效，应用退出甚至崩溃后屏幕仍然是黑的，重启后必须还能找到并恢复它们。
     public var disabledDisplays: [PhysicalDisplay]
+    /// 由场景「挂载挂机虚拟屏」动作自动启用的虚拟屏 ID，用于回座「停用挂机虚拟屏」时精准停用（不误停用户原本已开启的虚拟屏）。
+    public var autoMountedVirtualID: String?
 
     public static let currentScenesVersion = 2
 
     public init(settings: AppSettings, scenes: [SceneDefinition], virtuals: [VirtualDisplayConfig], awakeMode: AwakeMode,
                 proximity: ProximitySettings = ProximitySettings(), devices: [PairedDevice] = [], macID: String = "",
-                scenesVersion: Int = PersistedState.currentScenesVersion, disabledDisplays: [PhysicalDisplay] = []) {
+                scenesVersion: Int = PersistedState.currentScenesVersion, disabledDisplays: [PhysicalDisplay] = [],
+                autoMountedVirtualID: String? = nil) {
         self.settings = settings
         self.scenes = scenes
         self.virtuals = virtuals
@@ -90,6 +93,7 @@ public struct PersistedState: Codable, Equatable, Sendable {
         self.macID = macID
         self.scenesVersion = scenesVersion
         self.disabledDisplays = disabledDisplays
+        self.autoMountedVirtualID = autoMountedVirtualID
     }
 
     // 兼容第一阶段写下的状态文件：新增字段缺失时使用默认值。
@@ -104,6 +108,7 @@ public struct PersistedState: Codable, Equatable, Sendable {
         macID = try c.decodeIfPresent(String.self, forKey: .macID) ?? ""
         scenesVersion = try c.decodeIfPresent(Int.self, forKey: .scenesVersion) ?? 1
         disabledDisplays = try c.decodeIfPresent([PhysicalDisplay].self, forKey: .disabledDisplays) ?? []
+        autoMountedVirtualID = try c.decodeIfPresent(String.self, forKey: .autoMountedVirtualID)
     }
 }
 

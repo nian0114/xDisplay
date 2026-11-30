@@ -71,6 +71,8 @@ public final class XDisplayController {
     /// 回座场景中因物理屏恢复失败而暂缓执行的「卸载挂机虚拟屏」与「延迟释放防休眠」，待物理屏补恢复完成后补齐。
     @ObservationIgnored private var pendingUnmountAwayVirtual = false
     @ObservationIgnored private var pendingReleaseAwake = false
+    /// 由场景 `.vscreenOn` 自动启用的虚拟屏 ID（可能复用用户已配置的虚拟屏，或自动新建默认挂机虚拟屏）。
+    @ObservationIgnored private var autoMountedVirtualID: String?
     @ObservationIgnored private var pendingRestoreRetry: Cancellable?
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var awakeTick: Cancellable?
@@ -156,6 +158,12 @@ public final class XDisplayController {
                     virtuals[i].enabled = false
                     log(.sys, "恢复虚拟屏「\(virtuals[i].name)」失败：\(error.localizedDescription)")
                 }
+            }
+            if let id = saved.autoMountedVirtualID,
+               virtuals.contains(where: { $0.id == id && $0.enabled }) {
+                autoMountedVirtualID = id
+            } else if saved.autoMountedVirtualID != nil {
+                needsSave = true
             }
         }
         if macID.isEmpty {
@@ -356,9 +364,8 @@ public final class XDisplayController {
         guard pendingRestoreIDs.isEmpty else { return }
         if pendingUnmountAwayVirtual {
             pendingUnmountAwayVirtual = false
-            if displays.contains(where: \.online),
-               let v = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }), v.enabled {
-                toggleVirtual(id: v.id, source: .sys)
+            if displays.contains(where: \.online) {
+                unmountSceneVirtual(source: .sys)
             }
         }
         if pendingReleaseAwake {
@@ -640,6 +647,7 @@ public final class XDisplayController {
         guard let v = virtuals.first(where: { $0.id == id }) else { return }
         if v.enabled { virtualBackend.unmount(id: id) }
         virtuals.removeAll { $0.id == id }
+        if autoMountedVirtualID == id { autoMountedVirtualID = nil }
         log(source, "删除虚拟屏：\(v.name)")
         persist()
     }
@@ -654,6 +662,7 @@ public final class XDisplayController {
             }
             virtualBackend.unmount(id: id)
             virtuals[i].enabled = false
+            if autoMountedVirtualID == id { autoMountedVirtualID = nil }
         } else {
             do { try virtualBackend.mount(virtuals[i]) } catch {
                 toast("挂载虚拟屏失败：\(error.localizedDescription)", .error)
@@ -841,21 +850,14 @@ public final class XDisplayController {
         case .awakeOn: setAwake(true, mode: .forever, source: .scene)
         case .awakeOff: setAwake(false, mode: .forever, source: .scene)
         case .vscreenOn:
-            pendingUnmountAwayVirtual = false
-            if let v = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }) {
-                if !v.enabled { toggleVirtual(id: v.id, source: .scene) }
-            } else {
-                addVirtual(AwayVirtualDisplay.makeConfig(), source: .scene)
-            }
+            mountSceneVirtual()
         case .vscreenOff:
             if hasPendingRestore {
                 pendingUnmountAwayVirtual = true
-                log(.scene, "物理屏尚未恢复成功，暂保留「\(AwayVirtualDisplay.name)」（待恢复完成后自动卸载）")
+                log(.scene, "物理屏尚未恢复成功，暂保留当前虚拟屏（待恢复完成后自动停用）")
                 return
             }
-            if let v = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }), v.enabled {
-                toggleVirtual(id: v.id, source: .scene)
-            }
+            unmountSceneVirtual(source: .scene)
         case .extOff: setAllExternal(false, source: .scene)
         case .extOn: setAllExternal(true, source: .scene)
         case .builtinOff, .builtinOn:
@@ -909,12 +911,65 @@ public final class XDisplayController {
         if lockState == .app { unlockAppLock(source: .ble) }
     }
 
+    // MARK: - 场景虚拟屏复用
+
+    /// 场景触发「挂载虚拟屏」时优先复用已有虚拟屏，不重复新建：
+    /// 1. 若已有处于挂载状态的虚拟屏，直接复用且不改动其生命周期；
+    /// 2. 否则若已有已配置的虚拟屏（优先「挂机虚拟屏」，其次首个已有虚拟屏），直接启用并记录 ID；
+    /// 3. 仅当列表里没有任何虚拟屏时，才新建默认「挂机虚拟屏」。
+    private func mountSceneVirtual() {
+        pendingUnmountAwayVirtual = false
+        if let active = virtuals.first(where: \.enabled) {
+            log(.scene, "检测到已挂载虚拟屏「\(active.name)」，直接复用")
+            return
+        }
+        if let existing = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }) ?? virtuals.first {
+            toggleVirtual(id: existing.id, source: .scene)
+            if virtuals.first(where: { $0.id == existing.id })?.enabled == true {
+                autoMountedVirtualID = existing.id
+                persist()
+                if existing.name != AwayVirtualDisplay.name {
+                    log(.scene, "已复用现有虚拟屏「\(existing.name)」作为挂机屏")
+                }
+            }
+            return
+        }
+        let cfg = AwayVirtualDisplay.makeConfig()
+        if addVirtual(cfg, source: .scene) {
+            autoMountedVirtualID = cfg.id
+            persist()
+        }
+    }
+
+    /// 场景触发「停用挂机虚拟屏」时，精准停用由 `.vscreenOn` 启用的虚拟屏（或默认「挂机虚拟屏」）；
+    /// 用户在场景之前就主动开启的其他虚拟屏保持原状，不擅自停用。
+    private func unmountSceneVirtual(source: EventSource) {
+        if let id = autoMountedVirtualID,
+           let v = virtuals.first(where: { $0.id == id }) {
+            if v.enabled {
+                toggleVirtual(id: v.id, source: source)
+            } else {
+                autoMountedVirtualID = nil
+                persist()
+            }
+            return
+        }
+        if let v = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }), v.enabled {
+            toggleVirtual(id: v.id, source: source)
+            return
+        }
+        if let active = virtuals.first(where: \.enabled) {
+            log(source, "虚拟屏「\(active.name)」在场景前已挂载，已保留不自动停用")
+        }
+    }
+
     // MARK: - 持久化
 
     private func persist() {
         store?.save(PersistedState(settings: settings, scenes: scenes, virtuals: virtuals, awakeMode: awake.mode,
                                    proximity: proximity, devices: devices, macID: macID,
-                                   disabledDisplays: displays.filter { !$0.online && intentionallyOff.contains($0.id) }))
+                                   disabledDisplays: displays.filter { !$0.online && intentionallyOff.contains($0.id) },
+                                   autoMountedVirtualID: autoMountedVirtualID))
     }
 
     // MARK: - 近场设置与已配对设备
