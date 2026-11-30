@@ -292,6 +292,51 @@ final class SceneTests: XCTestCase {
         XCTAssertFalse(c.awake.on)
     }
 
+    func testBackSceneDefersCleanupWhenRestoreFailsAndRecoversOnUnlock() async {
+        // 模拟合盖模式（无内建屏）：离座系统锁屏后，回座时物理屏因 DarkWake/锁屏恢复失败
+        let h = Harness(displays: [.dell, .lg], settings: { $0.lockMode = .system; $0.releaseDelay = 5 })
+        await h.controller.runScene(id: SceneDefinition.awayID)
+        XCTAssertEqual(h.controller.externalOnlineCount, 0)
+        XCTAssertEqual(h.controller.virtuals.first?.enabled, true)
+        XCTAssertEqual(h.controller.lockState, .system)
+
+        h.display.failOn = ["dell", "lg"]
+        await h.controller.runScene(id: SceneDefinition.backID)
+        XCTAssertEqual(h.controller.externalOnlineCount, 0)
+        XCTAssertTrue(h.controller.hasPendingRestore)
+        XCTAssertEqual(h.controller.virtuals.first?.enabled, true, "物理屏未恢复时不应卸载挂机虚拟屏")
+        h.clock.advance(30)
+        XCTAssertTrue(h.controller.awake.on, "物理屏未恢复时不应提前释放防休眠")
+
+        // 系统解锁后自动补恢复，随后卸载挂机虚拟屏并按策略延迟释放防休眠
+        h.display.failOn = []
+        h.controller.systemLockChanged(locked: false)
+        XCTAssertEqual(h.controller.externalOnlineCount, 2)
+        XCTAssertFalse(h.controller.hasPendingRestore)
+        XCTAssertEqual(h.controller.virtuals.first?.enabled, false, "物理屏恢复完成后自动卸载挂机虚拟屏")
+        XCTAssertTrue(h.controller.awake.on, "进入延迟释放阶段")
+        h.clock.advance(5)
+        XCTAssertFalse(h.controller.awake.on)
+    }
+
+    func testPendingRestoreFollowsUpAcrossMultipleWakeDelays() {
+        let h = Harness(settings: { $0.autoLock = false })
+        h.controller.setDisplay(id: "dell", on: false)
+        h.display.failOn = ["dell"]
+        h.controller.setDisplay(id: "dell", on: true)
+        XCTAssertTrue(h.controller.hasPendingRestore)
+
+        // 唤醒瞬间及 +1s 时 WindowServer 仍在重配，+3s（第二档退避）后成功补恢复
+        h.controller.retryPendingRestores(reason: "屏幕唤醒")
+        XCTAssertEqual(h.controller.displays.first { $0.id == "dell" }?.online, false)
+        h.clock.advance(1)
+        XCTAssertEqual(h.controller.displays.first { $0.id == "dell" }?.online, false)
+        h.display.failOn = []
+        h.clock.advance(2)
+        XCTAssertEqual(h.controller.displays.first { $0.id == "dell" }?.online, true)
+        XCTAssertFalse(h.controller.hasPendingRestore)
+    }
+
     func testAwaySceneReusesExistingAwayVirtualDisplay() async {
         let h = Harness()
         await h.controller.runScene(id: SceneDefinition.awayID)

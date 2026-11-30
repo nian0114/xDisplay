@@ -66,6 +66,12 @@ public final class XDisplayController {
     @ObservationIgnored private var intentionallyOff: Set<String> = [] {
         didSet { if !isLoading, intentionallyOff != oldValue { persist() } }
     }
+    /// 因息屏/DarkWake/系统锁屏导致恢复失败的物理屏 ID；在屏幕唤醒或系统解锁后自动补恢复。
+    @ObservationIgnored private var pendingRestoreIDs: Set<String> = []
+    /// 回座场景中因物理屏恢复失败而暂缓执行的「卸载挂机虚拟屏」与「延迟释放防休眠」，待物理屏补恢复完成后补齐。
+    @ObservationIgnored private var pendingUnmountAwayVirtual = false
+    @ObservationIgnored private var pendingReleaseAwake = false
+    @ObservationIgnored private var pendingRestoreRetry: Cancellable?
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var awakeTick: Cancellable?
     @ObservationIgnored private var releaseTimer: Cancellable?
@@ -95,6 +101,7 @@ public final class XDisplayController {
     public var externals: [PhysicalDisplay] { displays.filter { !$0.isBuiltin } }
     public var externalOnlineCount: Int { externals.filter(\.online).count }
     public var enabledVirtualCount: Int { virtuals.filter(\.enabled).count }
+    public var hasPendingRestore: Bool { !pendingRestoreIDs.isEmpty }
 
     public var menuBarState: MenuBarState {
         if lockState == .system { return .systemLocked }
@@ -166,6 +173,7 @@ public final class XDisplayController {
         awakeTick?.cancel()
         releaseTimer?.cancel()
         appLockTick?.cancel()
+        pendingRestoreRetry?.cancel()
         // 先恢复被断开的屏幕，再卸载虚拟屏：虚拟屏可能是此刻唯一的画面输出。
         // 退出后断开状态仍会保留在系统里，不恢复的话屏幕会一直黑着，而用来恢复它们的应用已经不在了。
         restoreDisabledDisplays()
@@ -236,6 +244,7 @@ public final class XDisplayController {
         for var d in active {
             d.online = true
             intentionallyOff.remove(d.id)
+            pendingRestoreIDs.remove(d.id)
             result.append(d)
         }
         for old in displays where !active.contains(where: { $0.id == old.id }) {
@@ -254,6 +263,13 @@ public final class XDisplayController {
             return ia < ib
         }
         if result != displays { displays = result }
+        let knownIDs = Set(displays.map(\.id))
+        pendingRestoreIDs.formIntersection(knownIDs)
+        if pendingRestoreIDs.isEmpty {
+            pendingRestoreRetry?.cancel()
+            pendingRestoreRetry = nil
+            finishDeferredSceneCleanup()
+        }
         restoreIfNoOutput()
     }
 
@@ -273,15 +289,85 @@ public final class XDisplayController {
             do {
                 try displayBackend.setEnabled(d, true)
                 intentionallyOff.remove(d.id)
+                pendingRestoreIDs.remove(d.id)
                 restored = true
                 log(.sys, "没有可用的显示器，已自动恢复：\(d.name)")
             } catch {
-                log(.sys, "自动恢复显示器失败：\(d.name) — \(error.localizedDescription)")
+                pendingRestoreIDs.insert(d.id)
+                log(.sys, "自动恢复显示器失败：\(d.name) — \(error.localizedDescription)（已加入唤醒/解锁自动补恢复队列）")
             }
         }
         guard restored else { return }
         toast("没有可用的显示器，已自动恢复被断开的屏幕", .warn)
         refreshDisplays()
+    }
+
+    /// 屏幕唤醒或系统原生解锁后，自动重试之前因息屏/DarkWake/锁屏失败的物理屏恢复请求。
+    public func retryPendingRestores(reason: String) {
+        attemptPendingRestores(reason: reason, remainingDelays: [1, 2])
+    }
+
+    private func attemptPendingRestores(reason: String, remainingDelays: [TimeInterval]) {
+        let targets = displays
+            .filter { !$0.online && intentionallyOff.contains($0.id) && pendingRestoreIDs.contains($0.id) }
+            .sorted { $0.isBuiltin && !$1.isBuiltin }
+        guard !targets.isEmpty else {
+            pendingRestoreIDs.removeAll()
+            pendingRestoreRetry?.cancel()
+            pendingRestoreRetry = nil
+            return
+        }
+        let wasAllOff = externalOnlineCount == 0
+        var succeeded = 0
+        var failed = 0
+        for d in targets {
+            do {
+                try displayBackend.setEnabled(d, true)
+                if let i = displays.firstIndex(where: { $0.id == d.id }) { displays[i].online = true }
+                intentionallyOff.remove(d.id)
+                pendingRestoreIDs.remove(d.id)
+                succeeded += 1
+                log(.sys, "已自动补恢复物理屏：\(d.name)（\(reason)）")
+            } catch {
+                failed += 1
+                log(.sys, "自动补恢复物理屏仍失败：\(d.name)（\(reason)）— \(error.localizedDescription)")
+            }
+        }
+        if succeeded > 0 {
+            toast("已自动恢复 \(succeeded) 台物理显示器")
+            afterDisplayChange(source: .sys, wasAllOff: wasAllOff)
+        }
+        if pendingRestoreIDs.isEmpty {
+            pendingRestoreRetry?.cancel()
+            pendingRestoreRetry = nil
+            finishDeferredSceneCleanup()
+        } else if failed > 0, let nextDelay = remainingDelays.first {
+            // 唤醒瞬间 WindowServer / DP 热插拔可能需要 1~3 秒完成重配，按退避表自动补试。
+            let rest = Array(remainingDelays.dropFirst())
+            pendingRestoreRetry?.cancel()
+            pendingRestoreRetry = scheduler.after(nextDelay) { [weak self] in
+                self?.pendingRestoreRetry = nil
+                self?.attemptPendingRestores(reason: "\(reason)延迟重试", remainingDelays: rest)
+            }
+        }
+    }
+
+    private func finishDeferredSceneCleanup() {
+        guard pendingRestoreIDs.isEmpty else { return }
+        if pendingUnmountAwayVirtual {
+            pendingUnmountAwayVirtual = false
+            if displays.contains(where: \.online),
+               let v = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }), v.enabled {
+                toggleVirtual(id: v.id, source: .sys)
+            }
+        }
+        if pendingReleaseAwake {
+            pendingReleaseAwake = false
+            if awake.on && externalOnlineCount > 0 {
+                awake.auto = true
+                afterDisplayChange(source: .sys, wasAllOff: false)
+            }
+        }
     }
 
     /// 断开某显示器后是否仍有可用的画面输出（内置屏在线或有已挂载虚拟屏）。
@@ -308,14 +394,29 @@ public final class XDisplayController {
         do {
             try displayBackend.setEnabled(d, on)
         } catch {
-            toast("\(on ? "恢复" : "断开")失败：\(error.localizedDescription)", .error)
-            log(.sys, "\(on ? "恢复" : "断开")物理屏失败：\(d.name) — \(error.localizedDescription)")
+            if on {
+                pendingRestoreIDs.insert(id)
+                toast("恢复失败：\(error.localizedDescription)（唤醒/解锁后将自动重试）", .error)
+                log(.sys, "恢复物理屏失败：\(d.name) — \(error.localizedDescription)（已加入唤醒/解锁自动补恢复队列）")
+            } else {
+                toast("断开失败：\(error.localizedDescription)", .error)
+                log(.sys, "断开物理屏失败：\(d.name) — \(error.localizedDescription)")
+            }
             return
         }
         displays[idx].online = on
-        if on { intentionallyOff.remove(id) } else { intentionallyOff.insert(id) }
+        if on {
+            intentionallyOff.remove(id)
+            pendingRestoreIDs.remove(id)
+        } else {
+            intentionallyOff.insert(id)
+            pendingRestoreIDs.remove(id)
+            pendingUnmountAwayVirtual = false
+            pendingReleaseAwake = false
+        }
         log(source, "\(on ? "恢复" : "断开")物理屏信号：\(d.name)（\(d.connection)）")
         afterDisplayChange(source: source, wasAllOff: wasAllOff)
+        if on && pendingRestoreIDs.isEmpty { finishDeferredSceneCleanup() }
     }
 
     public func setAllExternal(_ on: Bool, source: EventSource = .mac) {
@@ -331,15 +432,28 @@ public final class XDisplayController {
             do {
                 try displayBackend.setEnabled(d, on)
                 if let i = displays.firstIndex(where: { $0.id == d.id }) { displays[i].online = on }
-                if on { intentionallyOff.remove(d.id) } else { intentionallyOff.insert(d.id) }
+                if on {
+                    intentionallyOff.remove(d.id)
+                    pendingRestoreIDs.remove(d.id)
+                } else {
+                    intentionallyOff.insert(d.id)
+                    pendingRestoreIDs.remove(d.id)
+                    pendingUnmountAwayVirtual = false
+                    pendingReleaseAwake = false
+                }
             } catch {
                 failed += 1
-                log(.sys, "\(on ? "恢复" : "断开")物理屏失败：\(d.name) — \(error.localizedDescription)")
+                if on { pendingRestoreIDs.insert(d.id) }
+                let suffix = on ? "（已加入唤醒/解锁自动补恢复队列）" : ""
+                log(.sys, "\(on ? "恢复" : "断开")物理屏失败：\(d.name) — \(error.localizedDescription)\(suffix)")
             }
         }
-        if failed > 0 { toast("\(failed) 台显示器操作失败，详见日志", .error) }
+        if failed > 0 {
+            toast(on ? "\(failed) 台显示器恢复失败，唤醒/解锁后将自动重试" : "\(failed) 台显示器操作失败，详见日志", .error)
+        }
         log(source, on ? "批量恢复全部外接物理屏信号" : "批量断开全部外接物理屏信号")
         afterDisplayChange(source: source, wasAllOff: wasAllOff)
+        if on && pendingRestoreIDs.isEmpty { finishDeferredSceneCleanup() }
     }
 
     private func reject(_ error: DisplayError) {
@@ -412,7 +526,7 @@ public final class XDisplayController {
             }
         }
         let suffix = awake.mode == .forever ? "" : " · 定时 \(awake.mode.title)"
-        log(source, on ? "激活防休眠断言（PreventUserIdleSystemSleep\(suffix)）" : "释放防休眠断言")
+        log(source, on ? "激活防休眠断言（PreventSystemSleep\(suffix)）" : "释放防休眠断言")
         if !on { releaseTimer?.cancel() }
         persist()
     }
@@ -489,10 +603,13 @@ public final class XDisplayController {
             appLockPresenter.hide()
             lockState = .system
             log(.mac, "检测到 macOS 系统锁屏")
-        } else if lockState == .system {
-            lockState = .none
-            log(.mac, "系统原生解锁完成（Touch ID / Apple Watch / 密码）")
-            toast("已通过系统原生方式解锁")
+        } else {
+            if lockState == .system {
+                lockState = .none
+                log(.mac, "系统原生解锁完成（Touch ID / Apple Watch / 密码）")
+                toast("已通过系统原生方式解锁")
+            }
+            retryPendingRestores(reason: "系统解锁")
         }
     }
 
@@ -724,12 +841,18 @@ public final class XDisplayController {
         case .awakeOn: setAwake(true, mode: .forever, source: .scene)
         case .awakeOff: setAwake(false, mode: .forever, source: .scene)
         case .vscreenOn:
+            pendingUnmountAwayVirtual = false
             if let v = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }) {
                 if !v.enabled { toggleVirtual(id: v.id, source: .scene) }
             } else {
                 addVirtual(AwayVirtualDisplay.makeConfig(), source: .scene)
             }
         case .vscreenOff:
+            if hasPendingRestore {
+                pendingUnmountAwayVirtual = true
+                log(.scene, "物理屏尚未恢复成功，暂保留「\(AwayVirtualDisplay.name)」（待恢复完成后自动卸载）")
+                return
+            }
             if let v = virtuals.first(where: { $0.name == AwayVirtualDisplay.name }), v.enabled {
                 toggleVirtual(id: v.id, source: .scene)
             }
@@ -758,6 +881,11 @@ public final class XDisplayController {
         case .unlockApp: unlockAppLock(source: .scene)
         case .lockDefault: lock(source: .scene, override: scene.lockOverride)
         case .awakeReleaseAuto:
+            if hasPendingRestore {
+                pendingReleaseAwake = true
+                log(.scene, "物理屏尚未恢复成功，暂不释放防休眠断言")
+                return
+            }
             if awake.on {
                 awake.auto = true
                 afterDisplayChange(source: .scene, wasAllOff: false)
