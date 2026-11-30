@@ -264,6 +264,25 @@ class FixtureTest {
         assertNull(s.scenes[1].shortcut)
         assertNull(s.prox.sensors[1].rssi)
         assertEquals("leaving", s.prox.phase)
+        assertTrue(s.prox.guardActive)
+        assertEquals(30, s.prox.idleTimeout)
+        assertNull(s.prox.deferReason)
+
+        val bare = Wire.json.decodeFromJsonElement(kotlinx.serialization.serializer<WireMessage>(), fixtures.getValue("state.bare")).s!!
+        assertEquals("deferred", bare.prox.phase)
+        assertEquals("正在播放视频（Google Chrome）", bare.prox.deferReason)
+        assertFalse(bare.prox.guardActive)
+        assertEquals(60, bare.prox.idleTimeout)
+    }
+
+    @Test fun legacyProximitySnapshotDecodesWithGuardDefaults() {
+        val legacy = """{"automation":true,"autoLock":true,"watchProximity":true,"priority":"watch","threshold":-60,"debounce":5,"phase":"near","countdown":0,"sensors":[]}"""
+        val prox = Wire.decode<StateSnapshot.Proximity>(legacy.toByteArray())
+        assertTrue(prox.guardActive)
+        assertTrue(prox.guardInput)
+        assertTrue(prox.guardVideo)
+        assertEquals(30, prox.idleTimeout)
+        assertNull(prox.deferReason)
     }
 
     @Test fun peekTypeAndClockSkew() {

@@ -39,6 +39,10 @@ data class ProximityPatch(
     val priority: String? = null,
     val threshold: Int? = null,
     val debounce: Int? = null,
+    val guardActive: Boolean? = null,
+    val guardInput: Boolean? = null,
+    val guardVideo: Boolean? = null,
+    val idleTimeout: Int? = null,
 )
 
 @Serializable
@@ -149,9 +153,14 @@ data class StateSnapshot(
         val priority: String,
         val threshold: Int,
         val debounce: Int,
-        /** near / leaving / away / returning */
+        val guardActive: Boolean = true,
+        val guardInput: Boolean = true,
+        val guardVideo: Boolean = true,
+        val idleTimeout: Int = 30,
+        /** near / leaving / deferred / away / returning */
         val phase: String,
         val countdown: Int,
+        val deferReason: String? = null,
         val sensors: List<Sensor>,
     )
 

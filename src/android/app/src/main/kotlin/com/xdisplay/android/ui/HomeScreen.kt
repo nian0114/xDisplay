@@ -392,12 +392,48 @@ private fun AutoTab(vm: MainViewModel, link: LinkState) {
         }
         Row2("靠近确认窗口", "RSSI 连续 3 次高于阈值才亮屏", divider = false) { Tag("3 秒", Tone.Blue) }
     }
+
+    SectionLabel("电脑活跃防误锁（Mac 端同步）")
+    XCard(padded = false) {
+        SwitchRow(
+            "电脑活跃防误锁",
+            "手机没电或蓝牙误断时，活跃则暂缓断屏锁屏",
+            prox.guardActive,
+            enabled = on,
+            divider = prox.guardActive,
+        ) { vm.run(Command.Proximity(ProximityPatch(guardActive = it))) }
+        if (prox.guardActive) {
+            SwitchRow(
+                "键鼠操作检测",
+                "检测到鼠标或键盘操作时暂缓",
+                prox.guardInput,
+                enabled = on,
+            ) { vm.run(Command.Proximity(ProximityPatch(guardInput = it))) }
+            if (prox.guardInput) {
+                Row2("无操作判定时长", "超时空闲后补发离座锁屏") {
+                    Picker(
+                        listOf(15 to "15 秒", 30 to "30 秒", 60 to "60 秒", 120 to "2 分钟"),
+                        prox.idleTimeout,
+                        enabled = on,
+                    ) { vm.run(Command.Proximity(ProximityPatch(idleTimeout = it))) }
+                }
+            }
+            SwitchRow(
+                "视频播放检测",
+                "看网页或本地视频时暂缓断屏锁屏",
+                prox.guardVideo,
+                enabled = on,
+                divider = false,
+            ) { vm.run(Command.Proximity(ProximityPatch(guardVideo = it))) }
+        }
+    }
 }
 
 @Composable
 private fun PhaseBanner(p: StateSnapshot.Proximity, link: LinkState) {
     val (bg, fg, icon, text) = when (p.phase) {
         "leaving" -> Quad(Color(0x24FF9500), Color(0xFFB26200), Icons.Outlined.Schedule, "设备断开 · 防抖 ${p.countdown}s 后熄屏")
+        "deferred" -> Quad(Color(0x1F007AFF), Color(0xFF0066CC), Icons.Outlined.Security, "设备断开 · ${p.deferReason ?: "检测到 Mac 活跃"}，已暂缓锁屏")
         "away" -> Quad(Color(0x1FFF3B30), Color(0xFFC92A22), Icons.Outlined.BluetoothDisabled, "已离座 · 物理屏已断开")
         "returning" -> Quad(Color(0x24FF9500), Color(0xFFB26200), Icons.Outlined.Sensors, "设备重连 · RSSI 采样确认靠近中…")
         else -> Quad(Color(0x2434C759), Color(0xFF1E8E3E), Icons.Outlined.Bluetooth, "在座 · " + p.sensors.joinToString(" · ") {
