@@ -36,6 +36,7 @@ final class BLEPeripheralTransport: NSObject, Transport, @preconcurrency CBPerip
     private var serviceAdded = false
 
     private let serviceUUID = CBUUID(string: XDProtocol.bleService)
+    private let discoveryUUID = CBUUID(string: XDProtocol.bleDiscoveryService)
     private let commandUUID = CBUUID(string: XDProtocol.bleCommandCharacteristic)
     private let notifyUUID = CBUUID(string: XDProtocol.bleNotifyCharacteristic)
     private let infoUUID = CBUUID(string: XDProtocol.bleInfoCharacteristic)
@@ -93,12 +94,22 @@ final class BLEPeripheralTransport: NSObject, Transport, @preconcurrency CBPerip
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         switch peripheral.state {
         case .poweredOn:
-            installService(on: peripheral)
+            if !serviceAdded {
+                installService(on: peripheral)
+            } else if !peripheral.isAdvertising {
+                startAdvertising(on: peripheral)
+            }
+        case .resetting:
+            serviceAdded = false
+            delegate?.transport(self, didChange: .starting)
         case .poweredOff:
+            serviceAdded = false
             delegate?.transport(self, didChange: .unavailable("蓝牙已关闭"))
         case .unauthorized:
+            serviceAdded = false
             delegate?.transport(self, didChange: .unavailable("未授权蓝牙，请在系统设置 › 隐私与安全性 › 蓝牙 中允许 xDisplay"))
         case .unsupported:
+            serviceAdded = false
             delegate?.transport(self, didChange: .unavailable("此 Mac 不支持蓝牙低功耗外设模式"))
         default:
             break
@@ -119,16 +130,21 @@ final class BLEPeripheralTransport: NSObject, Transport, @preconcurrency CBPerip
         p.add(service)
     }
 
+    private func startAdvertising(on peripheral: CBPeripheralManager) {
+        // 16-bit discoveryUUID（2 字节）放在前位，防止同机其他 128-bit 广播 App 把 xDisplay 挤进 Apple 私有 Overflow Area。
+        peripheral.startAdvertising([
+            CBAdvertisementDataServiceUUIDsKey: [discoveryUUID, serviceUUID],
+            CBAdvertisementDataLocalNameKey: "xDisplay-\(macID.prefix(4))",
+        ])
+    }
+
     func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: Error?) {
         if let error {
             serviceAdded = false
             delegate?.transport(self, didChange: .unavailable("注册 GATT 服务失败：\(error.localizedDescription)"))
             return
         }
-        peripheral.startAdvertising([
-            CBAdvertisementDataServiceUUIDsKey: [serviceUUID],
-            CBAdvertisementDataLocalNameKey: "xDisplay-\(macID.prefix(4))",
-        ])
+        startAdvertising(on: peripheral)
     }
 
     func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
@@ -144,8 +160,12 @@ final class BLEPeripheralTransport: NSObject, Transport, @preconcurrency CBPerip
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
-        guard let p = peers.removeValue(forKey: central.identifier), p.opened else { return }
-        delegate?.transport(self, didClose: ConnectionID(channel: .ble, raw: p.id))
+        if let p = peers.removeValue(forKey: central.identifier), p.opened {
+            delegate?.transport(self, didClose: ConnectionID(channel: .ble, raw: p.id))
+        }
+        if peripheral.state == .poweredOn, !peripheral.isAdvertising {
+            startAdvertising(on: peripheral)
+        }
     }
 
     func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) {

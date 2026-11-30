@@ -72,6 +72,7 @@ class BleGattTransport(
     override val rssi: StateFlow<Int?> = _rssi
 
     private val serviceUuid = UUID.fromString(XDProtocol.BLE_SERVICE)
+    private val discoveryUuid = UUID.fromString(XDProtocol.BLE_DISCOVERY_SERVICE)
     private val commandUuid = UUID.fromString(XDProtocol.BLE_COMMAND_CHARACTERISTIC)
     private val notifyUuid = UUID.fromString(XDProtocol.BLE_NOTIFY_CHARACTERISTIC)
     private val infoUuid = UUID.fromString(XDProtocol.BLE_INFO_CHARACTERISTIC)
@@ -109,7 +110,10 @@ class BleGattTransport(
             override fun onScanFailed(errorCode: Int) = fail("蓝牙扫描失败（$errorCode）")
         }
         scanner.startScan(
-            listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(serviceUuid)).build()),
+            listOf(
+                ScanFilter.Builder().setServiceUuid(ParcelUuid(serviceUuid)).build(),
+                ScanFilter.Builder().setServiceUuid(ParcelUuid(discoveryUuid)).build(),
+            ),
             ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(),
             callback,
         )

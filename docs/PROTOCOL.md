@@ -27,11 +27,12 @@ Mac 作为 BLE 外设，是因为设备能自己读取与 Mac 连接的 RSSI。�
 | 项 | UUID |
 |---|---|
 | Service | `7A1C0001-5D2E-4B8A-9C3F-0E5D1A2B3C4D` |
+| 16-bit 发现 UUID（防广播溢出） | `7A1C`（完整形式 `00007A1C-0000-1000-8000-00805F9B34FB`） |
 | command（写，带响应） 设备 → Mac | `7A1C0002-5D2E-4B8A-9C3F-0E5D1A2B3C4D` |
 | notify（通知） Mac → 设备 | `7A1C0003-5D2E-4B8A-9C3F-0E5D1A2B3C4D` |
 | info（只读，明文） | `7A1C0004-5D2E-4B8A-9C3F-0E5D1A2B3C4D` |
 
-- 广播包含 Service UUID，本地名称为 `xDisplay-<Mac ID 前 4 位>`。
+- 广播同时包含 16-bit 发现 UUID（`7A1C`，仅占 2 字节，确保同机存在其他 128-bit BLE 广播 App 时不被 macOS 挤入 Android 无法解析的 Overflow Area）与 128-bit Service UUID，本地名称为 `xDisplay-<Mac ID 前 4 位>`。Android 扫描应同时匹配这两个 UUID，连接后仍通过完整 Service UUID 与 `info` 特征值校验 `mac`。
 - `info` 的值为 `{"v":1,"mac":"<Mac ID>"}`，连接后读取，用于确认这是「我的 Mac」。
 - 链路层**不要求系统配对**（不会弹配对框）；安全完全由第 5 节的加密信封保证。
 - 流程：连接 → 请求较大的 MTU → 订阅 notify → 发送 `hello`。订阅的同时 Mac 认为连接建立，取消订阅或断开则视为链路丢失。
