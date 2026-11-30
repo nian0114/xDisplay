@@ -250,8 +250,27 @@ private struct ProximitySection: View {
                     ForEach(ProximityPriority.allCases, id: \.self) { Text($0.title).tag($0) }
                 }.labelsHidden().frame(width: 190)
             }
-            SetRow(title: "离开时自动锁屏", subtitle: "按「系统偏好」中的默认锁屏方式执行") {
-                XSwitch(isOn: bind(\.autoLock))
+            SetRow(title: "离开时执行", subtitle: awayActionSubtitle) {
+                Picker("", selection: bind(\.awayAction)) {
+                    Text("默认（断外接屏 + 锁屏）").tag(ProximitySettings.defaultAction)
+                    ForEach(controller.scenes) { sc in
+                        Text("场景：\(sc.name)").tag(ProximitySettings.sceneAction(sc.id))
+                    }
+                }.labelsHidden().frame(width: 210)
+            }
+            if p.awayAction == ProximitySettings.defaultAction {
+                SetRow(title: "离开时自动锁屏", subtitle: "按「系统偏好」中的默认锁屏方式执行") {
+                    XSwitch(isOn: bind(\.autoLock))
+                }
+            }
+            SetRow(title: "回座时执行", subtitle: returnActionSubtitle) {
+                Picker("", selection: bind(\.returnAction)) {
+                    Text("默认（恢复外接屏 + 解应用锁）").tag(ProximitySettings.defaultAction)
+                    ForEach(controller.scenes) { sc in
+                        Text("场景：\(sc.name)").tag(ProximitySettings.sceneAction(sc.id))
+                    }
+                    Text("不执行动作（仅更新状态）").tag(ProximitySettings.noneAction)
+                }.labelsHidden().frame(width: 210)
             }
             SetRow(title: "Apple Watch 独立贴身近场", subtitle: "不依赖手机，手表自己通过蓝牙感知离开与靠近") {
                 XSwitch(isOn: bind(\.watchProximity))
@@ -273,6 +292,23 @@ private struct ProximitySection: View {
     private func bind<V>(_ kp: WritableKeyPath<ProximitySettings, V>) -> Binding<V> {
         Binding(get: { controller.proximity[keyPath: kp] },
                 set: { v in controller.updateProximity { $0[keyPath: kp] = v } })
+    }
+
+    private var awayActionSubtitle: String {
+        if let sid = ProximitySettings.sceneID(from: p.awayAction), let sc = controller.scene(id: sid) {
+            return "已绑定场景「\(sc.name)」，是否锁屏与断屏由该场景编排决定"
+        }
+        return "默认断开全部外接屏并按下方开关决定是否锁屏，也可直接选择任意内置或自定义场景"
+    }
+
+    private var returnActionSubtitle: String {
+        if p.returnAction == ProximitySettings.noneAction {
+            return "回到工位后仅更新状态，不自动亮屏或执行场景"
+        }
+        if let sid = ProximitySettings.sceneID(from: p.returnAction), let sc = controller.scene(id: sid) {
+            return "已绑定场景「\(sc.name)」，RSSI 连续 3 次达标后自动执行"
+        }
+        return "默认恢复全部外接屏并免密解除应用锁，也可绑定恢复场景或设为不执行"
     }
 
     private var strength: String {

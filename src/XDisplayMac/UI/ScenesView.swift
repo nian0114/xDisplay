@@ -71,6 +71,12 @@ private struct SceneCard: View {
                         HStack(spacing: 6) {
                             Text(scene.name).font(.system(size: 13, weight: .semibold))
                             Tag(text: scene.custom ? "自定义" : "内置", tone: scene.custom ? .blue : .off)
+                            if controller.proximity.awayAction == ProximitySettings.sceneAction(scene.id) {
+                                Tag(text: "近场离座", tone: .orange)
+                            }
+                            if controller.proximity.returnAction == ProximitySettings.sceneAction(scene.id) {
+                                Tag(text: "近场回座", tone: .on)
+                            }
                         }
                         Text("\(scene.actions.count) 个原子动作 · 顺序执行")
                             .font(.system(size: 11.5)).foregroundStyle(Theme.txt2)
