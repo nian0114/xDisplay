@@ -373,7 +373,7 @@ private fun AutoTab(vm: MainViewModel, link: LinkState) {
     SectionLabel("触发规则")
     XCard {
         var threshold by remember(prox.threshold) { mutableIntStateOf(prox.threshold) }
-        Text("靠近阈值：$threshold dBm（${if (threshold >= -55) "近" else if (threshold >= -70) "中" else "远"}）",
+        Text("靠近阈值：$threshold dBm（${if (threshold >= -55) "近" else if (threshold >= -70) "中" else "远"} · 低于 ${threshold - 10} dBm 判定离开）",
             fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Slider(
             value = threshold.toFloat(), onValueChange = { threshold = it.toInt() }, enabled = on,
@@ -431,14 +431,19 @@ private fun AutoTab(vm: MainViewModel, link: LinkState) {
 
 @Composable
 private fun PhaseBanner(p: StateSnapshot.Proximity, link: LinkState) {
+    val anySensor = p.sensors.any { it.connected }
     val (bg, fg, icon, text) = when (p.phase) {
-        "leaving" -> Quad(Color(0x24FF9500), Color(0xFFB26200), Icons.Outlined.Schedule, "设备断开 · 防抖 ${p.countdown}s 后熄屏")
-        "deferred" -> Quad(Color(0x1F007AFF), Color(0xFF0066CC), Icons.Outlined.Security, "设备断开 · ${p.deferReason ?: "检测到 Mac 活跃"}，已暂缓锁屏")
+        "leaving" -> Quad(Color(0x24FF9500), Color(0xFFB26200), Icons.Outlined.Schedule, "设备离开范围 · 防抖 ${p.countdown}s 后熄屏")
+        "deferred" -> Quad(Color(0x1F007AFF), Color(0xFF0066CC), Icons.Outlined.Security, "设备离座 · ${p.deferReason ?: "检测到 Mac 活跃"}，已暂缓锁屏")
         "away" -> Quad(Color(0x1FFF3B30), Color(0xFFC92A22), Icons.Outlined.BluetoothDisabled, "已离座 · 物理屏已断开")
-        "returning" -> Quad(Color(0x24FF9500), Color(0xFFB26200), Icons.Outlined.Sensors, "设备重连 · RSSI 采样确认靠近中…")
-        else -> Quad(Color(0x2434C759), Color(0xFF1E8E3E), Icons.Outlined.Bluetooth, "在座 · " + p.sensors.joinToString(" · ") {
-            (if (it.kind == "watch") "Watch " else "Phone ") + if (it.connected) "${it.rssi ?: "—"}dBm" else "断开"
-        })
+        "returning" -> Quad(Color(0x24FF9500), Color(0xFFB26200), Icons.Outlined.Sensors, "设备回到范围 · RSSI 采样确认靠近中…")
+        else -> if (!anySensor) {
+            Quad(Color(0xFFF2F2F7), XColors.Txt2, Icons.Outlined.Bluetooth, "等待蓝牙近场连接 · 暂无传感器在线")
+        } else {
+            Quad(Color(0x2434C759), Color(0xFF1E8E3E), Icons.Outlined.Bluetooth, "在座 · " + p.sensors.joinToString(" · ") {
+                (if (it.kind == "watch") "Watch " else "Phone ") + if (it.connected) "${it.rssi ?: "—"}dBm" else "断开"
+            })
+        }
     }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(bg).padding(horizontal = 12.dp, vertical = 9.dp),

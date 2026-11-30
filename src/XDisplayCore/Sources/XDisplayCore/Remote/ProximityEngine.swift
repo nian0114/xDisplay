@@ -18,11 +18,11 @@ public enum ProximityPhase: String, Sendable {
 /// 近场离座 / 回座状态机。输入是设备上报的 RSSI（`report`）与链路丢失事件（`linkLost`）。
 ///
 /// 规则（沿用原型 v1.5）：
-/// - 离开：传感设备失联 → 进入防抖窗口（默认 5 秒）→ 期间重连则取消 → 到期校验电脑活跃防误锁。
+/// - 离开：传感设备失联，或信号弱于离开阈值（`threshold - 10 dBm`，滞回防抖）→ 进入防抖窗口（默认 5 秒）→ 期间恢复近场则取消 → 到期校验电脑活跃防误锁。
 /// - 活跃防误锁（默认开启）：若检测到键鼠操作（空闲时长小于设定阈值）或正在播放视频（防显示休眠断言），
-///   则进入 `deferred`（活跃暂缓）不执行断屏/锁屏；期间设备重连直接回 `near`，若持续离线且恢复空闲无视频再补发离座联动。
-/// - 触发优先级：手表优先时，手表仍在座则忽略手机断连（反之亦然）；关闭「手表独立近场」则忽略手表。
-/// - 回座：失联的设备重新上报，且 RSSI 连续 3 次高于阈值 → 执行回座联动。
+///   则进入 `deferred`（活跃暂缓）不执行断屏/锁屏；期间设备重连或回到近场直接回 `near`，若持续离座且恢复空闲无视频再补发离座联动。
+/// - 触发优先级：手表优先时，手表仍在座（已连接且未低于离开阈值）则忽略手机离开（反之亦然）；关闭「手表独立近场」则忽略手表。
+/// - 回座：离开过的设备信号连续 3 次高于靠近阈值 → 执行回座联动。
 /// - 近场自动化关闭时只更新状态，不执行任何联动。
 @MainActor
 @Observable
@@ -43,6 +43,8 @@ public final class ProximityEngine {
     public static let returnSamples = 3
     /// 超过多少秒没有上报视为失联。
     public static let heartbeatTimeout = 5
+    /// 离开阈值相对靠近阈值的滞回差值（dBm），防止在阈值边缘反复触发。
+    public static let leaveHysteresis = 10
 
     @ObservationIgnored private weak var controller: XDisplayController?
     @ObservationIgnored private let scheduler: Scheduler
@@ -50,7 +52,7 @@ public final class ProximityEngine {
     @ObservationIgnored private var ticker: Cancellable?
     @ObservationIgnored private var silence: [DeviceKind: Int] = [.watch: 0, .phone: 0]
     @ObservationIgnored private var returnStreak = 0
-    /// 本次离座期间失联过的设备，只有它们重新靠近才算回座。
+    /// 本次离座期间失联或走远过的设备，只有它们重新靠近才算回座。
     @ObservationIgnored private var lostDuringAway: Set<DeviceKind> = []
 
     public init(controller: XDisplayController,
@@ -80,9 +82,18 @@ public final class ProximityEngine {
     }
 
     private var settings: ProximitySettings { controller?.proximity ?? ProximitySettings() }
+    /// 低于该 RSSI（dBm）即视为已走出近场范围。
+    public var leaveThreshold: Int { settings.threshold - Self.leaveHysteresis }
 
     private func source(_ k: DeviceKind) -> EventSource { k == .watch ? .watch : .phone }
     private func name(_ k: DeviceKind) -> String { k == .watch ? "Apple Watch" : "手机" }
+
+    /// 设备当前是否处于“在工位近场”状态（蓝牙在线且未弱于离开阈值）。
+    private func isPresent(_ kind: DeviceKind) -> Bool {
+        guard let s = sensors[kind], s.connected else { return false }
+        if let rssi = s.rssi, rssi < leaveThreshold { return false }
+        return true
+    }
 
     // MARK: - 输入
 
@@ -95,27 +106,44 @@ public final class ProximityEngine {
 
         if !wasConnected {
             controller.log(.ble, "\(name(kind)) 蓝牙已连接（RSSI \(rssi) dBm）")
-            if phase == .leaving, activeSensor == kind {
-                phase = .near
-                countdown = 0
-                deferReason = nil
-                lostDuringAway.removeAll()
-                controller.log(.ble, "防抖窗口内 \(name(kind)) 重连 → 取消熄屏指令（防抖生效）")
+        }
+
+        // 防抖窗口或活跃暂缓期间：设备重连（且不弱于离开阈值）或信号恢复高于靠近阈值 → 取消离开。
+        let recoveredNear = (!wasConnected && rssi >= leaveThreshold) || (wasConnected && rssi > settings.threshold)
+        if phase == .leaving, activeSensor == kind, recoveredNear {
+            phase = .near
+            countdown = 0
+            deferReason = nil
+            lostDuringAway.removeAll()
+            controller.log(.ble, "防抖窗口内 \(name(kind)) 回到近场（\(rssi) dBm）→ 取消熄屏指令（防抖生效）")
+            return
+        }
+        if phase == .deferred, activeSensor == kind, recoveredNear {
+            phase = .near
+            countdown = 0
+            deferReason = nil
+            lostDuringAway.removeAll()
+            controller.log(.ble, "活跃暂缓期间 \(name(kind)) 回到近场（\(rssi) dBm）→ 取消离座联动，保持在座")
+            return
+        }
+
+        // 在座期间信号跌破离开阈值 → 按与断连相同的优先级规则触发离座流程。
+        if rssi < leaveThreshold {
+            if phase == .near {
+                triggerDeparture(sensor: kind, reason: "信号低于离开阈值（\(rssi) < \(leaveThreshold) dBm）")
                 return
             }
-            if phase == .deferred, activeSensor == kind {
-                phase = .near
-                countdown = 0
-                deferReason = nil
-                lostDuringAway.removeAll()
-                controller.log(.ble, "活跃暂缓期间 \(name(kind)) 重连 → 取消离座联动，保持在座")
+            if phase == .leaving || phase == .deferred || (phase == .away && wasConnected) {
+                lostDuringAway.insert(kind)
                 return
             }
-            if phase == .away, lostDuringAway.contains(kind) {
-                phase = .returning
-                returnStreak = 0
-                controller.log(.ble, "\(name(kind)) 重连，开始 RSSI 采样（需连续 \(Self.returnSamples) 次高于 \(settings.threshold) dBm）")
-            }
+        }
+
+        // 已离座后：曾离开的设备重新连接，或弱信号离座后重新走近（高于靠近阈值）→ 进入回座校验。
+        if phase == .away, lostDuringAway.contains(kind), (!wasConnected || rssi > settings.threshold) {
+            phase = .returning
+            returnStreak = 0
+            controller.log(.ble, "\(name(kind)) 回到范围，开始 RSSI 采样（需连续 \(Self.returnSamples) 次高于 \(settings.threshold) dBm）")
         }
 
         guard phase == .returning, lostDuringAway.contains(kind) else { return }
@@ -134,7 +162,11 @@ public final class ProximityEngine {
         guard let controller, sensors[kind]?.connected == true else { return }
         sensors[kind] = Sensor(connected: false, rssi: nil)
         controller.log(.ble, "\(name(kind)) 蓝牙链路断开（离开范围）")
+        triggerDeparture(sensor: kind, reason: nil)
+    }
 
+    private func triggerDeparture(sensor kind: DeviceKind, reason: String?) {
+        guard let controller else { return }
         if phase == .leaving || phase == .deferred || phase == .away || phase == .returning {
             // 已处于离座流程：只记录，回座时该设备也有资格触发。
             lostDuringAway.insert(kind)
@@ -146,12 +178,12 @@ public final class ProximityEngine {
             controller.log(.ble, "Apple Watch 独立贴身近场已关闭，忽略手表离开事件")
             return
         }
-        if s.priority == .watch, kind == .phone, sensors[.watch]?.connected == true, s.watchProximity {
-            controller.log(.ble, "当前触发优先级为「手表优先」，Apple Watch 仍在工位，忽略手机断连")
+        if s.priority == .watch, kind == .phone, isPresent(.watch), s.watchProximity {
+            controller.log(.ble, "当前触发优先级为「手表优先」，Apple Watch 仍在工位，忽略手机离开")
             return
         }
-        if s.priority == .phone, kind == .watch, sensors[.phone]?.connected == true {
-            controller.log(.ble, "当前触发优先级为「手机优先」，手机仍在工位，忽略手表断连")
+        if s.priority == .phone, kind == .watch, isPresent(.phone) {
+            controller.log(.ble, "当前触发优先级为「手机优先」，手机仍在工位，忽略手表离开")
             return
         }
 
@@ -166,7 +198,8 @@ public final class ProximityEngine {
         }
         phase = .leaving
         countdown = s.debounce
-        controller.log(.ble, "[\(name(kind))] 进入防抖窗口：\(s.debounce)s 内未重连则下发熄屏指令")
+        let detail = reason.map { "\($0)，" } ?? ""
+        controller.log(.ble, "[\(name(kind))] \(detail)进入防抖窗口：\(s.debounce)s 内未恢复近场则下发熄屏指令")
     }
 
     // MARK: - 时钟与活跃防误锁

@@ -374,5 +374,103 @@ final class ProximityTests: XCTestCase {
         XCTAssertTrue(decoded.guardVideo)
         XCTAssertEqual(decoded.idleTimeout, 30)
     }
+
+    // MARK: - RSSI 弱信号离开判定（滞回防抖）
+
+    func testWeakRssiTriggersLeaveDebounceAndLocks() {
+        let h = harness(prox: { $0.threshold = -70; $0.debounce = 5 })
+        h.engine.report(sensor: .phone, rssi: -55)
+        XCTAssertEqual(h.engine.phase, .near)
+
+        // 手机蓝牙仍连着，但信号跌至 -91 dBm（< 离开阈值 -80 dBm）
+        h.engine.report(sensor: .phone, rssi: -91)
+        XCTAssertEqual(h.engine.phase, .leaving)
+        XCTAssertEqual(h.engine.countdown, 5)
+
+        // 持续弱信号上报 5 秒 → 防抖结束，断屏锁屏
+        for _ in 0..<5 {
+            h.engine.report(sensor: .phone, rssi: -91)
+            h.clock.advance(1)
+        }
+        XCTAssertEqual(h.engine.phase, .away)
+        XCTAssertEqual(h.controller.externalOnlineCount, 0)
+        XCTAssertEqual(h.controller.lockState, .app)
+    }
+
+    func testHysteresisDeadbandDoesNotTriggerLeave() {
+        let h = harness(prox: { $0.threshold = -70 })
+        h.engine.report(sensor: .phone, rssi: -55)
+        // -75 / -80 处于滞回死区 [-80, -70]，不应误触发离开
+        h.engine.report(sensor: .phone, rssi: -75)
+        h.engine.report(sensor: .phone, rssi: -80)
+        XCTAssertEqual(h.engine.phase, .near)
+    }
+
+    func testWeakRssiLeaveCancelsOnlyWhenAboveReturnThreshold() {
+        let h = harness(prox: { $0.threshold = -70; $0.debounce = 5 })
+        h.engine.report(sensor: .phone, rssi: -55)
+        h.engine.report(sensor: .phone, rssi: -91)
+        XCTAssertEqual(h.engine.phase, .leaving)
+
+        // 仅回到死区（-76）不应取消防抖，避免边缘抖动反复重置
+        h.engine.report(sensor: .phone, rssi: -76)
+        XCTAssertEqual(h.engine.phase, .leaving)
+
+        // 真正回到靠近阈值以上（-65 > -70）→ 取消离座
+        h.engine.report(sensor: .phone, rssi: -65)
+        XCTAssertEqual(h.engine.phase, .near)
+    }
+
+    func testWeakRssiAwayUnlocksWhenSignalRecovers() {
+        let h = harness(prox: { $0.threshold = -70; $0.debounce = 5 })
+        h.engine.report(sensor: .phone, rssi: -55)
+        h.engine.report(sensor: .phone, rssi: -91)
+        for _ in 0..<5 {
+            h.engine.report(sensor: .phone, rssi: -91)
+            h.clock.advance(1)
+        }
+        XCTAssertEqual(h.engine.phase, .away)
+        XCTAssertEqual(h.controller.lockState, .app)
+
+        // 持续弱信号不触发回座
+        h.engine.report(sensor: .phone, rssi: -88)
+        XCTAssertEqual(h.engine.phase, .away)
+
+        // 走近工位：连续 3 次高于 -70 dBm → 恢复屏幕并免密解除应用锁
+        h.engine.report(sensor: .phone, rssi: -65)
+        XCTAssertEqual(h.engine.phase, .returning)
+        h.engine.report(sensor: .phone, rssi: -62)
+        XCTAssertEqual(h.controller.lockState, .app)
+        h.engine.report(sensor: .phone, rssi: -58)
+        XCTAssertEqual(h.engine.phase, .near)
+        XCTAssertEqual(h.controller.externalOnlineCount, 2)
+        XCTAssertEqual(h.controller.lockState, .none)
+    }
+
+    func testWeakRssiLeaveRespectsActivityGuardAndRecoversOnReturn() {
+        let h = harness(prox: { $0.threshold = -70; $0.debounce = 5 })
+        h.activity.status = ActivityStatus(idleSeconds: 1, videoApp: nil)
+        h.engine.report(sensor: .phone, rssi: -55)
+        h.engine.report(sensor: .phone, rssi: -91)
+        for _ in 0..<5 {
+            h.engine.report(sensor: .phone, rssi: -91)
+            h.clock.advance(1)
+        }
+        XCTAssertEqual(h.engine.phase, .deferred)
+        XCTAssertEqual(h.controller.lockState, .none)
+
+        // 手机走回近场 → 立即解除暂缓回到在座
+        h.engine.report(sensor: .phone, rssi: -60)
+        XCTAssertEqual(h.engine.phase, .near)
+        XCTAssertNil(h.engine.deferReason)
+    }
+
+    func testWatchPriorityIgnoresWeakPhoneWhileWatchPresent() {
+        let h = harness(prox: { $0.priority = .watch; $0.threshold = -70 })
+        h.engine.report(sensor: .watch, rssi: -50)
+        h.engine.report(sensor: .phone, rssi: -55)
+        h.engine.report(sensor: .phone, rssi: -91)
+        XCTAssertEqual(h.engine.phase, .near, "手表仍在近场时应忽略手机信号变弱")
+    }
 }
 

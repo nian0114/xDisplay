@@ -54,7 +54,7 @@ struct MenuPanelView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.accent)
                         .padding(.top, 1)
-                    Text("传感设备已断开 · \(AppEnvironment.shared.engine.deferReason ?? "本机活跃中")，已暂缓自动锁屏")
+                    Text("传感设备已离座 · \(AppEnvironment.shared.engine.deferReason ?? "本机活跃中")，已暂缓自动锁屏")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color(hex: 0x0066CC))
                 }

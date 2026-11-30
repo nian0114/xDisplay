@@ -256,7 +256,8 @@ private struct ProximitySection: View {
             SetRow(title: "Apple Watch 独立贴身近场", subtitle: "不依赖手机，手表自己通过蓝牙感知离开与靠近") {
                 XSwitch(isOn: bind(\.watchProximity))
             }
-            SetRow(title: "靠近阈值：\(p.threshold) dBm（\(strength)）", subtitle: "回座时信号需连续 3 次高于该值才恢复；数值越大要求越近") {
+            SetRow(title: "靠近阈值：\(p.threshold) dBm（\(strength)）",
+                   subtitle: "高于 \(p.threshold) dBm（连续 3 次）判定回座；低于 \(p.threshold - ProximityEngine.leaveHysteresis) dBm 或蓝牙断开判定离开") {
                 Slider(value: Binding(get: { Double(p.threshold) }, set: { v in controller.updateProximity { $0.threshold = Int(v) } }),
                        in: -85...(-40), step: 5)
                     .frame(width: 160)
@@ -282,9 +283,13 @@ private struct ProximitySection: View {
         }
     }
 
+    private var anySensorConnected: Bool {
+        engine.sensors.values.contains { $0.connected }
+    }
+
     private var phaseText: String {
         switch engine.phase {
-        case .near: return "在座"
+        case .near: return anySensorConnected ? "在座" : "等待蓝牙连接"
         case .leaving: return "防抖 \(engine.countdown)s"
         case .deferred: return "活跃暂缓"
         case .away: return "已离座"
@@ -294,7 +299,7 @@ private struct ProximitySection: View {
 
     private var phaseTone: Tag.Tone {
         switch engine.phase {
-        case .near: return .on
+        case .near: return anySensorConnected ? .on : .off
         case .leaving, .returning: return .orange
         case .deferred: return .blue
         case .away: return .red
@@ -303,7 +308,7 @@ private struct ProximitySection: View {
 
     private var phaseDetail: String {
         if engine.phase == .deferred {
-            return "设备已断开 · \(engine.deferReason ?? "检测到本机活跃")，已暂缓断屏与锁屏"
+            return "设备已离座 · \(engine.deferReason ?? "检测到本机活跃")，已暂缓断屏与锁屏"
         }
         func s(_ k: DeviceKind) -> String {
             let name = k == .watch ? "Apple Watch" : "手机"
