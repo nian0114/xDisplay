@@ -1,131 +1,193 @@
 import sys
+import time
 
+import dbus
 import gi
+from dbus.mainloop.glib import DBusGMainLoop
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, Gtk
+from gi.repository import Gio, Gtk, Gdk, GLib
 
-from controller import Controller
+from ble import Peripheral
+from desktop import Overlay, Tray
 from displays import backend
+from remote import Hub
+from runtime import Runtime
+from views import Pages, button, column
 
 
-def button(icon, title, callback):
-    widget = Gtk.Button(icon_name=icon, tooltip_text=title)
-    widget.connect("clicked", lambda _: callback())
-    return widget
-
-
-def row(icon, title, detail, control):
-    box = Gtk.Box(spacing=14, margin_start=14, margin_end=14,
-                  margin_top=12, margin_bottom=12)
-    box.append(Gtk.Image(icon_name=icon, pixel_size=24))
-    labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
-    labels.append(Gtk.Label(label=title, xalign=0))
-    subtitle = Gtk.Label(label=detail, xalign=0, wrap=True)
-    subtitle.add_css_class("dim-label")
-    labels.append(subtitle)
-    box.append(labels)
-    control.set_valign(Gtk.Align.CENTER)
-    box.append(control)
-    return box
-
-
-class App(Gtk.Application):
+class App(Gtk.Application, Pages):
     def __init__(self):
+        DBusGMainLoop(set_as_default=True)
         super().__init__(application_id="io.xdisplay.Linux",
                          flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.hub = self.ble = self.tray = None
+        self.message = ""
+        self.previous = None
 
     def do_command_line(self, command):
         args = command.get_arguments()[1:]
-        if args and args not in (["away"], ["back"], ["lock"]):
-            return 2
-        if not self.get_active_window():
+        if not hasattr(self, "window"):
             self.build()
-        self.window.present()
+        if not self.runtime.overlay.active:
+            self.window.present()
         if not args:
             self.refresh()
             return 0
-        return self.execute(getattr(self.control.power if args[0] == "lock"
-                                    else self.control, args[0]))
+        cmd = args[0]
+        if cmd == "unlock":
+            return self.execute(self.runtime.unlock)
+        if cmd == "lock":
+            return self.execute(self.runtime.lock)
+        if cmd in self.runtime.scenes:
+            return self.execute(lambda: self.runtime.run(cmd))
+        return 2
 
     def build(self):
-        self.control = Controller()
+        self.runtime = Runtime(Overlay(self), self.changed)
+        self.settings = self.runtime.settings
         self.window = Gtk.ApplicationWindow(application=self, title="xDisplay",
-                                            default_width=490, default_height=510)
+                                            default_width=680, default_height=620)
+        self.window.connect("close-request", self.close_window)
+        self.set_accels_for_action("app.emergency", ["<Ctrl><Alt>Escape"])
+        escape = Gio.SimpleAction.new("emergency", None)
+        escape.connect("activate", lambda *_: self.execute(self.runtime.unlock))
+        self.add_action(escape)
+        css = Gtk.CssProvider()
+        css.load_from_data(b""".privacy { background: black; color: #46515d; }
+        .group { border-radius: 7px; border: 1px solid alpha(currentColor,.14); }
+        .group row { padding: 10px 14px; }
+        .heading { font-weight: bold; margin-top: 8px; }
+        .error { color: #d04d3b; }""")
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 600)
         header = Gtk.HeaderBar()
         header.pack_start(button("view-refresh-symbolic", "刷新", self.refresh))
-        header.pack_end(button("system-lock-screen-symbolic", "系统锁屏",
-                               lambda: self.execute(self.control.power.lock)))
+        header.pack_end(button("system-lock-screen-symbolic", "锁屏",
+                               lambda: self.execute(self.runtime.lock)))
         self.window.set_titlebar(header)
-        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        self.window.set_child(scroll)
-        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                            margin_top=18, margin_bottom=18, margin_start=22, margin_end=22)
-        scroll.set_child(self.body)
+        box = column(8)
+        self.window.set_child(box)
+        self.stack = Gtk.Stack(vexpand=True)
+        tabs = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.CENTER, margin_top=12)
+        box.append(tabs)
+        self.notice = Gtk.Label(wrap=True, selectable=True)
+        self.notice.add_css_class("error")
+        box.append(self.notice)
+        box.append(self.stack)
+        for name, title in [("monitors", "显示器"), ("scenes", "场景"), ("connection", "连接"),
+                            ("proximity", "近场"), ("options", "设置"), ("logs", "日志")]:
+            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            self.stack.add_titled(scroll, name, title)
+        self.stack.connect("notify::visible-child", lambda *_: self.refresh())
+        try:
+            self.tray = Tray(self)
+            self.services()
+        except Exception as exc:
+            self.error(exc)
+        GLib.timeout_add_seconds(1, self.tick)
+        self.connect("shutdown", self.cleanup)
+
+    def close_window(self, *_):
+        if self.settings["tray"] and self.tray and self.tray.registered:
+            self.window.set_visible(False)
+        else:
+            self.execute(self.exit_app)
+        return True
+
+    def exit_app(self):
+        if self.runtime.virtual.active:
+            self.runtime.control.restore(self.runtime.control.saved)
+            for uid in list(self.runtime.virtual.active):
+                self.runtime.virtual.disable(uid)
+        self.quit()
+
+    def cleanup(self, *_):
+        if self.ble:
+            self.ble.stop()
+        if self.hub:
+            self.hub.stop()
+        self.runtime.control.power.awake(False)
+        for lease in self.runtime.virtual.active.values():
+            lease.stop()
+
+    def services(self):
+        if self.ble:
+            self.ble.stop()
+            self.ble = None
+        if self.hub and not self.settings["remote"]:
+            self.hub.stop()
+            self.hub = None
+            self.runtime.prox.reset()
+        if self.settings["remote"]:
+            if not self.hub:
+                self.hub = Hub(self.runtime)
+            if self.settings["bluetooth"]:
+                self.ble = Peripheral(self.hub, self.ble_error)
+
+    def ble_error(self, error):
+        self.ble = None
+        self.error(error)
+        self.refresh()
+
+    def error(self, error):
+        self.message = str(error) or "操作失败"
+        self.runtime.log(self.message)
 
     def execute(self, callback):
+        self.message = ""
         try:
             callback()
-        except Exception as error:
-            self.refresh(str(error))
-            return 1
+        except Exception as exc:
+            self.error(exc)
+        self.changed()
+        return int(bool(self.message))
+
+    def changed(self):
         self.refresh()
-        return 0
+        if self.hub:
+            self.hub.push()
 
-    def section(self, title):
-        label = Gtk.Label(label=title, xalign=0, margin_top=6)
-        label.add_css_class("heading")
-        self.body.append(label)
-        group = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, show_separators=True)
-        group.add_css_class("boxed-list")
-        self.body.append(group)
-        return group
-
-    def display_row(self, output, last):
-        switch = Gtk.Switch(active=output.active, sensitive=not last)
-        switch.set_tooltip_text("保留最后一个输出" if last else "切换显示输出")
-        switch.connect("notify::active", lambda s, _: self.execute(
-            lambda: self.control.toggle(output.name, s.get_active())))
-        detail = (output.mode or "已开启") if output.active else "已停用"
-        icon = "computer-symbolic" if output.builtin else "video-display-symbolic"
-        return row(icon, output.name, detail, switch)
-
-    def refresh(self, message=""):
-        while child := self.body.get_first_child():
-            self.body.remove(child)
+    def tick(self):
         try:
-            driver = backend()
-            outputs = driver.read()
-            group = self.section("显示器    ·    " + driver.title)
-            active = sum(o.active for o in outputs.values())
-            for output in outputs.values():
-                group.append(self.display_row(output, output.active and active == 1))
-            if not outputs:
-                group.append(Gtk.Label(label="未检测到显示器", margin_top=12, margin_bottom=12))
-        except Exception as error:
-            message = message or str(error)
+            self.runtime.tick()
+            if self.hub:
+                self.hub.tick()
+                if self.hub.pair and not self.hub.pair.active:
+                    self.hub.pair = None
+                    self.refresh()
+            if self.stack.get_visible_child_name() == "proximity":
+                self.update_sensors()
+            if int(time.monotonic()) % 4 == 0:
+                self.poll()
+        except Exception as exc:
+            self.error(exc)
+            self.refresh()
+        return True
 
-        group = self.section("电源与场景")
-        switch = Gtk.Switch(active=self.control.power.fd is not None)
-        switch.connect("notify::active", self.set_awake)
-        group.append(row("battery-good-symbolic", "防止系统休眠", "退出时释放", switch))
-        for title, detail, icon, action in [
-            ("AI 离座挂机", "防休眠、停用多余外接屏并锁屏", "weather-clear-night-symbolic",
-             self.control.away),
-            ("办公恢复模式", f"待恢复输出 {len(self.control.saved)} 个", "weather-clear-symbolic",
-             self.control.back),
-        ]:
-            play = button("media-playback-start-symbolic", title,
-                          lambda fn=action: self.execute(fn))
-            group.append(row(icon, title, detail, play))
-        if message:
-            label = Gtk.Label(label=message, wrap=True, selectable=True, xalign=0)
-            label.add_css_class("error")
-            self.body.append(label)
+    def poll(self):
+        try:
+            obj = dbus.SessionBus().get_object("org.freedesktop.ScreenSaver", "/ScreenSaver")
+            locked = bool(dbus.Interface(obj, "org.freedesktop.ScreenSaver").GetActive(timeout=1))
+        except dbus.DBusException:
+            locked = self.runtime.system_locked
+        try:
+            state = backend().read(), locked
+        except Exception:
+            return
+        self.runtime.system_locked = locked
+        if state != self.previous:
+            self.previous = state
+            self.changed()
 
-    def set_awake(self, switch, _):
-        self.control.auto_awake = False
-        self.execute(lambda: self.control.power.awake(switch.get_active()))
+    def refresh(self):
+        self.notice.set_label(self.message)
+        self.notice.set_visible(bool(self.message))
+        self.body = column(8, 22)
+        self.stack.get_visible_child().set_child(self.body)
+        try:
+            getattr(self, self.stack.get_visible_child_name())()
+        except Exception as exc:
+            self.body.append(Gtk.Label(label=str(exc), wrap=True))
 
 
 if __name__ == "__main__":
