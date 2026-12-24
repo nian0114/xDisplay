@@ -1,0 +1,10 @@
+Package: xdisplay
+Version: 0.1.0
+Architecture: all
+Section: utils
+Priority: optional
+Maintainer: xDisplay contributors
+Depends: python3 (>= 3.9), python3-gi, python3-dbus, gir1.2-gtk-4.0, systemd, x11-xserver-utils
+Suggests: libkscreen-bin
+Description: Desktop display and sleep controls for Linux
+ Manage monitor outputs and inhibit sleep on X11, GNOME and KDE.

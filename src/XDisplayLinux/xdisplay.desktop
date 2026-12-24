@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=xDisplay
+Comment=Manage displays and prevent sleep
+Comment[zh_CN]=管理显示器和防休眠
+Exec=xdisplay
+Icon=video-display
+Terminal=false
+Categories=Settings;HardwareSettings;

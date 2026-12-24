@@ -94,6 +94,7 @@
 | 端 | 最低版本 | 说明 |
 |---|---|---|
 | **macOS** | macOS 14.0+ | Universal 通用二进制（Apple Silicon & Intel） |
+| **Linux 预览版** | Python 3.9+、GTK 4、systemd-logind | X11、GNOME Wayland、KDE Wayland，见 [Linux 使用说明](docs/dev/linux.md) |
 | **Android** | Android 9.0+（API 28） | 需支持 BLE（用于近场自动化与蓝牙控制） |
 
 ---
