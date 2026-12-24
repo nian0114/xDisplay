@@ -4,6 +4,7 @@ import subprocess
 from gi.repository import Gdk, GLib, Gtk
 
 from runtime import ACTIONS
+from desktop import bind_shortcut, recorder
 
 
 def column(spacing, margin=0):
@@ -118,6 +119,8 @@ class Pages:
 
     def remove(self, items, uid):
         def delete():
+            if items is self.runtime.scenes and items[uid].get("shortcut"):
+                bind_shortcut(uid, "", "")
             items.pop(uid)
             for key in ("awayAction", "returnAction"):
                 if self.settings["prox"][key] == "scene:" + uid:
@@ -170,11 +173,15 @@ class Pages:
         except Exception:
             pass
         menu = select(choices, "awake-on")
+        shortcut = recorder(scene.get("shortcut", ""))
 
         def save():
             if not name.get_text().strip() or not actions:
                 raise ValueError("需要场景名称和操作")
-            scenes[key or secrets.token_hex(5)] = dict(scene, name=name.get_text(), actions=actions)
+            uid = key or secrets.token_hex(5)
+            if shortcut.value != scene.get("shortcut", ""):
+                bind_shortcut(uid, name.get_text(), shortcut.value)
+            scenes[uid] = dict(scene, name=name.get_text(), actions=actions, shortcut=shortcut.value)
             self.runtime.save()
 
         def update(i=None, move=0):
@@ -198,6 +205,7 @@ class Pages:
         box = self.edit("场景编辑", save)
         group = self.section("场景", box)
         row(group, "名称", name)
+        row(group, "全局快捷键", shortcut)
         row(group, "操作", menu, button("list-add-symbolic", "添加", update))
         steps = self.section("执行顺序", box)
         draw()

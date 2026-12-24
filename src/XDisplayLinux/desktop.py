@@ -83,3 +83,63 @@ class Tray(service.Object):
     @service.method(SNI, in_signature="ii")
     def SecondaryActivate(self, x, y):
         self.app.execute(lambda: self.app.runtime.run("back"))
+
+
+def bind_shortcut(uid, scene, shortcut):
+    import os
+    import re
+    from gi.repository import Gio
+    if "gnome" not in os.getenv("XDG_CURRENT_DESKTOP", "").lower():
+        raise RuntimeError("请在当前桌面的快捷键设置中绑定 xdisplay " + uid)
+    if not re.fullmatch("[a-z0-9]+", uid):
+        raise ValueError()
+    schema = "org.gnome.settings-daemon.plugins.media-keys"
+    if not Gio.SettingsSchemaSource.get_default().lookup(schema, True):
+        raise RuntimeError("缺少 GNOME 快捷键组件")
+    root = Gio.Settings.new(schema)
+    path = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/xdisplay-" + uid + "/"
+    item = Gio.Settings.new_with_path(schema + ".custom-keybinding", path)
+    key = "custom-keybindings"
+    paths = [p for p in root.get_strv(key) if p != path]
+    if shortcut:
+        item.set_string("name", "xDisplay · " + scene)
+        item.set_string("command", "xdisplay " + uid)
+        item.set_string("binding", shortcut)
+        paths.append(path)
+    else:
+        for name in ("name", "command", "binding"):
+            item.reset(name)
+    if not root.set_strv(key, paths):
+        raise RuntimeError("无法写入快捷键")
+    Gio.Settings.sync()
+
+
+def recorder(value):
+    button = Gtk.Button(label=value or "录制")
+    button.value = value
+    button.recording = False
+
+    def start(*_):
+        button.recording = True
+        button.grab_focus()
+        button.set_label("…")
+
+    def pressed(_, key, code, state):
+        if not button.recording:
+            return False
+        mods = state & Gtk.accelerator_get_default_mod_mask()
+        if key == Gdk.KEY_BackSpace:
+            button.value = ""
+        elif key != Gdk.KEY_Escape:
+            if not mods or not Gtk.accelerator_valid(key, mods):
+                return True
+            button.value = Gtk.accelerator_name(Gdk.keyval_to_lower(key), mods)
+        button.set_label(button.value or "录制")
+        button.recording = False
+        return True
+
+    keys = Gtk.EventControllerKey()
+    keys.connect("key-pressed", pressed)
+    button.add_controller(keys)
+    button.connect("clicked", start)
+    return button
