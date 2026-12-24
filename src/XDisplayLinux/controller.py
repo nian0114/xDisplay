@@ -49,6 +49,9 @@ class Controller:
             if sum(o.active for o in outputs.values()) < 2:
                 raise RuntimeError("必须保留至少一个显示输出")
             self.saved[name] = asdict(outputs[name])
+            if outputs[name].layout:
+                original = next((s["layout"] for s in self.saved.values() if s.get("layout")), None)
+                self.saved[name]["layout"] = original
             self.save()
         driver.change(name, enabled, self.saved.get(name))
         if enabled and name in self.saved:

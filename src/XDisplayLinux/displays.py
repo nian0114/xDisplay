@@ -24,6 +24,7 @@ class Output:
     mode: str = ""
     position: str = ""
     primary: bool = False
+    layout: tuple = ()
 
 
 def internal(name):
@@ -115,9 +116,24 @@ class Mutter(Backend):
         for group in self.groups:
             for spec in group[5]:
                 outputs[spec[0]].primary = bool(group[4])
+        layout = tuple((int(x), int(y), float(scale), int(transform), bool(primary),
+                        [(str(s[0]), outputs[s[0]].mode, {}) for s in specs])
+                       for x, y, scale, transform, primary, specs, _ in self.groups)
+        for output in outputs.values():
+            output.layout = layout
         return outputs
 
     def apply(self, output, enabled, saved, scale_override=None):
+        if enabled and saved and saved.get("layout"):
+            original = saved["layout"]
+            names = {entry[0] for group in original for entry in group[5]}
+            current = {s[0] for g in self.groups for s in g[5]}
+            if names == current | {output.name}:
+                try:
+                    self.service.ApplyMonitorsConfig(self.serial, 1, original, {}, timeout=5)
+                    return
+                except dbus.DBusException:
+                    self.read()
         # Preserve mirror groups, scaling and rotation. Close gaps in the
         # remaining desktop so Mutter accepts removal of a middle monitor.
         groups = []
