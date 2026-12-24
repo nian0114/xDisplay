@@ -79,7 +79,8 @@ class Runtime:
         elif mode == "system":
             self.control.power.lock()
             self.system_locked = True
-            self.unlock()
+            if self.overlay.active:
+                self.escalate = time.monotonic() + 30
         else:
             raise ValueError()
 

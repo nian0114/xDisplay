@@ -166,8 +166,12 @@ class App(Gtk.Application, Pages):
 
     def poll(self):
         try:
-            obj = dbus.SessionBus().get_object("org.freedesktop.ScreenSaver", "/ScreenSaver")
-            locked = bool(dbus.Interface(obj, "org.freedesktop.ScreenSaver").GetActive(timeout=1))
+            obj = dbus.SystemBus().get_object("org.freedesktop.login1",
+                                             "/org/freedesktop/login1/session/auto")
+            locked = bool(dbus.Interface(obj, dbus.PROPERTIES_IFACE).Get(
+                "org.freedesktop.login1.Session", "LockedHint", timeout=1))
+            if locked and self.runtime.overlay.active:
+                self.runtime.unlock()
         except dbus.DBusException:
             locked = self.runtime.system_locked
         try:
