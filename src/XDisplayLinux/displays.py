@@ -112,9 +112,12 @@ class Mutter(Backend):
             outputs[name] = Output(name, current is not None,
                                    bool(props.get("is-builtin", internal(name))),
                                    str(current[0]) if current else "")
+        for group in self.groups:
+            for spec in group[5]:
+                outputs[spec[0]].primary = bool(group[4])
         return outputs
 
-    def apply(self, output, enabled, saved):
+    def apply(self, output, enabled, saved, scale_override=None):
         # Preserve mirror groups, scaling and rotation. Close gaps in the
         # remaining desktop so Mutter accepts removal of a middle monitor.
         groups = []
@@ -127,7 +130,7 @@ class Mutter(Backend):
             mode = self.modes[output.name]
             if not mode:
                 raise RuntimeError("找不到可用显示模式")
-            groups.append((0, 0, mode[4], 0, False, [output.name]))
+            groups.append((0, 0, scale_override or mode[4], 0, output.primary, [output.name]))
         layout = []
         left = 0
         has_primary = any(g[4] for g in groups)
