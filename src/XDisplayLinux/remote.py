@@ -103,6 +103,9 @@ class Hub:
                 self.drop(peer)
         self.channels.pop(uid, None)
         self.devices.pop(uid, None)
+        self.app.prox.samples.pop(uid, None)
+        if self.app.prox.target == uid:
+            self.app.prox.reset()
         self.app.save()
         self.store.remove(uid)
 
