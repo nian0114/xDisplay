@@ -1,0 +1,47 @@
+name: Linux
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Debian package
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$TAG" ]]; then
+            version="${TAG#v}"
+            version="${version/-/\~}"
+            sh src/XDisplayLinux/build-deb.sh "$version"
+            test "$(dpkg-deb -f dist/xdisplay-linux.deb Version)" = "$version"
+            mv dist/xdisplay-linux.deb "dist/xDisplay-${TAG}-linux.deb"
+          else
+            sh src/XDisplayLinux/build-deb.sh
+          fi
+
+      - name: Install and test packaged modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ./dist/*.deb
+          export PYTHONPATH=/usr/share/xdisplay
+          /usr/bin/python3 -B -c 'import main'
+          mkdir "$RUNNER_TEMP/linux-tests"
+          cp src/XDisplayLinux/test_*.py "$RUNNER_TEMP/linux-tests/"
+          /usr/bin/python3 -B -m unittest discover -s "$RUNNER_TEMP/linux-tests" -v
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: dist/*.deb
+          if-no-files-found: error

@@ -355,9 +355,15 @@ jobs:
           path: ${{ runner.temp }}/android-release/*
           if-no-files-found: error
 
+  build-linux:
+    needs: prepare
+    uses: ./.github/workflows/linux.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+
   release:
     name: Publish GitHub Release
-    needs: [prepare, build-macos, build-android]
+    needs: [prepare, build-macos, build-android, build-linux]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -373,6 +379,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: android-artifacts
+          path: release-assets
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-artifacts
           path: release-assets
 
       - name: Generate SHA256SUMS.txt
@@ -414,6 +426,7 @@ jobs:
             else
               echo "- **Android（Android 9+）**：\`xDisplay-${TAG}-android.apk\`（R8 压缩优化，默认 Debug 签名可直接安装；跨版本升级若提示签名冲突，卸载旧版再安装即可）"
             fi
+            echo "- **Linux（Debian / Ubuntu）** \`xDisplay-${TAG}-linux.deb\`"
             echo "- **校验文件**：\`SHA256SUMS.txt\`"
             echo ""
             echo "### 校验和（SHA-256）"

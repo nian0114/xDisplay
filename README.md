@@ -149,7 +149,9 @@ scripts/build.sh clean
 
 ---
 
-## 自动发版（GitHub Actions）
+## 持续集成与自动发版（GitHub Actions）
+
+分支推送和 Pull Request 会触发 [CI](.github/workflows/ci.yml)，并行运行 macOS、Android 和 Linux 测试。Android 同时构建 Debug APK。[Linux 工作流](.github/workflows/linux.yml) 在 Ubuntu 24.04 上构建并安装 Debian 包，测试安装后的模块。通过后可从 Actions 的 `linux-artifacts` 下载测试包。
 
 仓库已内置 [.github/workflows/release.yml](.github/workflows/release.yml)，**零配置即可自动构建并发布 Release**：
 
@@ -158,8 +160,8 @@ scripts/build.sh clean
    git tag v1.6.0
    git push origin v1.6.0
    ```
-   - 自动运行 `XDisplayCore`、`XDisplayMac` 与 `Android` 单元测试；
-   - 并行构建 macOS Universal（`.dmg` + `.zip`）与 Android（`.apk`）；
+   - 并行测试并构建 macOS Universal（`.dmg` + `.zip`）、Android（`.apk`）和 Linux（`.deb`）。
+   - Linux 包版本取自标签，预发布标签如 `v1.6.0-beta.1` 对应 `1.6.0~beta.1`，可升级到正式版。
    - 自动生成 `SHA256SUMS.txt` 与变更说明并发布到 GitHub Releases（含 `-` 后缀如 `v1.6.0-beta.1` 会自动标记为 Pre-release）。
 2. **网页手动触发**：进入 GitHub 仓库 `Actions` → `Release` → `Run workflow`，可自定义 Tag、勾选 Pre-release 或 Draft。
 
