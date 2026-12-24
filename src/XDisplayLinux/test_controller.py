@@ -19,7 +19,7 @@ class Fake(Backend):
         output.active = enabled
 
 
-class Tests(unittest.TestCase):
+class Fixture:
     def setUp(self):
         self.driver = Fake()
         patcher = patch("controller.backend", return_value=self.driver)
@@ -30,6 +30,8 @@ class Tests(unittest.TestCase):
         self.power = Mock(fd=None)
         self.control = Controller(Path(temp.name) / "outputs.json", self.power)
 
+
+class Tests(Fixture, unittest.TestCase):
     def test_last_output(self):
         self.control.toggle("DP", False)
         with self.assertRaises(RuntimeError):
